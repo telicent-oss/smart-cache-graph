@@ -136,8 +136,13 @@ public class DatasetBackupService {
      * The order is part of the contract, not an accident of hashing: it decides which stores have already been
      * replaced when a restore is interrupted, so it must be the same on every run.  Each map is therefore a
      * LinkedHashMap (insertion ordered) wrapped by Collections.synchronizedMap; re-registering an existing key replaces
-     * its consumer but keeps its original position.  Iteration always works on a snapshot taken under the map's lock
-     * (see snapshot()), so a long running backup or restore never holds that lock.
+     * its consumer but keeps its original position.
+     *
+     * A synchronizedMap does not lock iteration, so applyBackUpMethods/applyRestoreMethods never iterate these maps
+     * directly: they loop over List.copyOf(map.entrySet()).  That copy is atomic without an explicit lock, because
+     * List.copyOf copies through the entry set's toArray(), which a synchronized map's views run under the map's own
+     * lock.  A long running backup or restore therefore never holds the lock, and registering a module meanwhile cannot
+     * break the loop.
      *
      * With SCG's module list (SmartCacheGraph.modules()) the resulting order is:
      *   1. "kafka"  - registered by FMod_FusekiKafkaSCG in its prepare() phase
@@ -405,7 +410,8 @@ public class DatasetBackupService {
      * @param backupPath      the path to backup to
      */
     public void applyBackUpMethods(ObjectNode moduleJSON, DataAccessPoint dataAccessPoint, String backupPath) throws DataSecurityException {
-        for (Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>> entry : snapshot(backupConsumerMap)) {
+        // Loop over an atomic copy, never the synchronized map itself: see backupConsumerMap
+        for (Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>> entry : List.copyOf(backupConsumerMap.entrySet())) {
             ObjectNode node = OBJECT_MAPPER.createObjectNode();
             String modBackupPath = backupPath + "/" + entry.getKey() + "/";
             node.put("folder", modBackupPath);
@@ -832,7 +838,8 @@ public class DatasetBackupService {
         // the triple store rolls back while a later consumer would still replace the labels files irreversibly:
         // the backup's labels over data that is no longer the backup's. Stop at the first one to lose the txn.
         final boolean transactional = lockTarget != null && lockTarget.isInTransaction();
-        for (Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>> entry : snapshot(restoreConsumerMap)) {
+        // Loop over an atomic copy, never the synchronized map itself: see restoreConsumerMap
+        for (Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>> entry : List.copyOf(restoreConsumerMap.entrySet())) {
             ObjectNode node = OBJECT_MAPPER.createObjectNode();
             String modRestorePath = restorePath + "/" + entry.getKey() + "/";
             node.put("folder", modRestorePath);
@@ -1183,24 +1190,6 @@ public class DatasetBackupService {
      */
     private static void registerMethod(Map<String, TriConsumer<DataAccessPoint, String, ObjectNode>> map, String key, TriConsumer<DataAccessPoint, String, ObjectNode> consumer) {
         map.put(key, consumer);
-    }
-
-    /**
-     * Copies the entries of a consumer map, in registration order, while holding its lock
-     * <p>
-     * Iterating a {@link Collections#synchronizedMap(Map)} directly would need its lock for the whole backup or
-     * restore; taking a copy lets registration carry on meanwhile without risking a
-     * {@link java.util.ConcurrentModificationException}.
-     * </p>
-     *
-     * @param map the consumer map
-     * @return the map's entries in registration order
-     */
-    static List<Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>>> snapshot(
-            Map<String, TriConsumer<DataAccessPoint, String, ObjectNode>> map) {
-        synchronized (map) {
-            return map.entrySet().stream().<Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>>>map(AbstractMap.SimpleImmutableEntry::new).toList();
-        }
     }
 
     private static void deRegisterMethod(Map<String, TriConsumer<DataAccessPoint, String, ObjectNode>> map, String key) {

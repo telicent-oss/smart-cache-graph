@@ -3075,6 +3075,72 @@ public class TestDatasetBackupService {
         }
     }
 
+    /**
+     * Registers the ordered modules, then makes the first one's consumer change the registry while it runs: it
+     * registers a new "late" module and removes "omega", which has not run yet.  Iterating the synchronized map
+     * directly would then fail with a ConcurrentModificationException on the next module; iterating a copy taken before
+     * the loop runs every originally registered module, in order, and leaves "late" for the next backup or restore.
+     *
+     * @param backup {@code true} to change the registry from a backup consumer, {@code false} from a restore one
+     * @param calls  list the recording consumers append their module's name to
+     */
+    private void registerModulesThatChangeTheRegistry(boolean backup, List<String> calls) throws IOException {
+        final String first = ORDERED_MODULES.getFirst();
+        if (backup) {
+            registerOrderedModules(calls, new java.util.ArrayList<>());
+        } else {
+            registerOrderedModules(new java.util.ArrayList<>(), calls);
+        }
+        final TriConsumer<DataAccessPoint, String, ObjectNode> recordFirst = recordingConsumer(first, calls);
+        final TriConsumer<DataAccessPoint, String, ObjectNode> changeRegistry = (dap, path, node) -> {
+            recordFirst.accept(dap, path, node);
+            registerMethods("late", recordingConsumer("late", calls), recordingConsumer("late", calls));
+            deRegisterMethods("omega");
+        };
+        if (backup) {
+            registerMethods(first, changeRegistry, this::doNothing);
+        } else {
+            registerMethods(first, this::doNothing, changeRegistry);
+        }
+        Files.createDirectories(baseDir.resolve("late"));
+    }
+
+    @Test
+    @DisplayName("A backup runs the modules registered when it started, even if a module changes the registry")
+    public void applyBackUpMethods_registryChangedDuringBackup() throws Exception {
+        final List<String> backupCalls = new java.util.ArrayList<>();
+        try {
+            registerModulesThatChangeTheRegistry(true, backupCalls);
+
+            assertDoesNotThrow(() -> cut.applyBackUpMethods(RESULT_NODE, null, baseDir.toString()));
+
+            assertEquals(ORDERED_MODULES, backupCalls);
+            assertTrue(backupConsumerMap.containsKey("late"));
+            assertFalse(backupConsumerMap.containsKey("omega"));
+        } finally {
+            deRegisterOrderedModules();
+            deRegisterMethods("late");
+        }
+    }
+
+    @Test
+    @DisplayName("A restore runs the modules registered when it started, even if a module changes the registry")
+    public void applyRestoreMethods_registryChangedDuringRestore() throws Exception {
+        final List<String> restoreCalls = new java.util.ArrayList<>();
+        try {
+            registerModulesThatChangeTheRegistry(false, restoreCalls);
+
+            assertDoesNotThrow(() -> cut.applyRestoreMethods(RESULT_NODE, null, baseDir.toString()));
+
+            assertEquals(ORDERED_MODULES, restoreCalls);
+            assertTrue(restoreConsumerMap.containsKey("late"));
+            assertFalse(restoreConsumerMap.containsKey("omega"));
+        } finally {
+            deRegisterOrderedModules();
+            deRegisterMethods("late");
+        }
+    }
+
     @Test
     @DisplayName("The backup service registers the TDB module before the labels module")
     public void constructor_registersTdbBeforeLabels() {
@@ -3084,8 +3150,8 @@ public class TestDatasetBackupService {
         new DatasetBackupService_Test(mockRegistry);
 
         final List<String> expected = List.of(DatasetBackupService.MODULE_TDB, DatasetBackupService.MODULE_LABELS);
-        assertEquals(expected, snapshot(backupConsumerMap).stream().map(java.util.Map.Entry::getKey).toList());
-        assertEquals(expected, snapshot(restoreConsumerMap).stream().map(java.util.Map.Entry::getKey).toList());
+        assertEquals(expected, List.copyOf(backupConsumerMap.keySet()));
+        assertEquals(expected, List.copyOf(restoreConsumerMap.keySet()));
     }
 
     private static List<String> iterator2List(java.util.Iterator<String> it) {
