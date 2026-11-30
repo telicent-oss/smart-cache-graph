@@ -6,6 +6,12 @@ on:
   workflow_run:
     workflows: ["SC Graph Build", "Deletion Worker Build", "Lint Helm Charts", "Test Helm chart", "Metadata Updater"]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Dependabot PR number to re-check for merging
+        type: number
+        required: true
 
 permissions:
   contents: read
@@ -13,6 +19,8 @@ permissions:
 jobs:
   automerge:
     uses: telicent-oss/shared-workflows/.github/workflows/dependabot-automerge.yml@main
+    with:
+      pr: ${{ inputs.pr }}
     permissions:
       actions: read
       contents: read
