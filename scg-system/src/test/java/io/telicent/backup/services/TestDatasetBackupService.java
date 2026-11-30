@@ -2996,6 +2996,170 @@ public class TestDatasetBackupService {
         verify(response, times(1)).setStatus(500);
     }
 
+    /*
+     * MODULE ORDER TESTS
+     */
+
+    // Enough keys, in an order that is neither alphabetical nor (very likely) hash order, that a hash based map
+    // would not happen to iterate them as registered
+    private static final List<String> ORDERED_MODULES =
+            List.of("zeta", "kafka", "tdb", "alpha", "labels", "mu", "beta", "omega", "delta", "gamma", "epsilon");
+
+    private TriConsumer<DataAccessPoint, String, ObjectNode> recordingConsumer(String key, List<String> calls) {
+        return (dap, path, node) -> {
+            calls.add(key);
+            node.put("success", true);
+        };
+    }
+
+    private void registerOrderedModules(List<String> backupCalls, List<String> restoreCalls) throws IOException {
+        backupConsumerMap.clear();
+        restoreConsumerMap.clear();
+        for (String key : ORDERED_MODULES) {
+            registerMethods(key, recordingConsumer(key, backupCalls), recordingConsumer(key, restoreCalls));
+            Files.createDirectories(baseDir.resolve(key));
+        }
+    }
+
+    private void deRegisterOrderedModules() {
+        ORDERED_MODULES.forEach(DatasetBackupService::deRegisterMethods);
+    }
+
+    @Test
+    @DisplayName("Backup modules are applied in registration order")
+    public void applyBackUpMethods_registrationOrder() throws Exception {
+        final List<String> backupCalls = new java.util.ArrayList<>();
+        try {
+            registerOrderedModules(backupCalls, new java.util.ArrayList<>());
+
+            cut.applyBackUpMethods(RESULT_NODE, null, baseDir.toString());
+
+            assertEquals(ORDERED_MODULES, backupCalls);
+            assertEquals(ORDERED_MODULES, iterator2List(RESULT_NODE.fieldNames()));
+        } finally {
+            deRegisterOrderedModules();
+        }
+    }
+
+    @Test
+    @DisplayName("Restore modules are applied in registration order")
+    public void applyRestoreMethods_registrationOrder() throws Exception {
+        final List<String> restoreCalls = new java.util.ArrayList<>();
+        try {
+            registerOrderedModules(new java.util.ArrayList<>(), restoreCalls);
+
+            cut.applyRestoreMethods(RESULT_NODE, null, baseDir.toString());
+
+            assertEquals(ORDERED_MODULES, restoreCalls);
+            assertEquals(ORDERED_MODULES, iterator2List(RESULT_NODE.fieldNames()));
+        } finally {
+            deRegisterOrderedModules();
+        }
+    }
+
+    @Test
+    @DisplayName("Re-registering a module replaces its consumer but keeps its position")
+    public void registerMethods_reRegistrationKeepsPosition() throws Exception {
+        final List<String> restoreCalls = new java.util.ArrayList<>();
+        try {
+            registerOrderedModules(new java.util.ArrayList<>(), new java.util.ArrayList<>());
+            for (String key : ORDERED_MODULES) {
+                registerMethods(key, this::doNothing, recordingConsumer(key, restoreCalls));
+            }
+
+            cut.applyRestoreMethods(RESULT_NODE, null, baseDir.toString());
+
+            assertEquals(ORDERED_MODULES, restoreCalls);
+        } finally {
+            deRegisterOrderedModules();
+        }
+    }
+
+    /**
+     * Registers the ordered modules, then makes the first one's consumer change the registry while it runs: it
+     * registers a new "late" module and removes "omega", which has not run yet.  Iterating the synchronized map
+     * directly would then fail with a ConcurrentModificationException on the next module; iterating a copy taken before
+     * the loop runs every originally registered module, in order, and leaves "late" for the next backup or restore.
+     *
+     * @param backup {@code true} to change the registry from a backup consumer, {@code false} from a restore one
+     * @param calls  list the recording consumers append their module's name to
+     */
+    private void registerModulesThatChangeTheRegistry(boolean backup, List<String> calls) throws IOException {
+        final String first = ORDERED_MODULES.getFirst();
+        if (backup) {
+            registerOrderedModules(calls, new java.util.ArrayList<>());
+        } else {
+            registerOrderedModules(new java.util.ArrayList<>(), calls);
+        }
+        final TriConsumer<DataAccessPoint, String, ObjectNode> recordFirst = recordingConsumer(first, calls);
+        final TriConsumer<DataAccessPoint, String, ObjectNode> changeRegistry = (dap, path, node) -> {
+            recordFirst.accept(dap, path, node);
+            registerMethods("late", recordingConsumer("late", calls), recordingConsumer("late", calls));
+            deRegisterMethods("omega");
+        };
+        if (backup) {
+            registerMethods(first, changeRegistry, this::doNothing);
+        } else {
+            registerMethods(first, this::doNothing, changeRegistry);
+        }
+        Files.createDirectories(baseDir.resolve("late"));
+    }
+
+    @Test
+    @DisplayName("A backup runs the modules registered when it started, even if a module changes the registry")
+    public void applyBackUpMethods_registryChangedDuringBackup() throws Exception {
+        final List<String> backupCalls = new java.util.ArrayList<>();
+        try {
+            registerModulesThatChangeTheRegistry(true, backupCalls);
+
+            assertDoesNotThrow(() -> cut.applyBackUpMethods(RESULT_NODE, null, baseDir.toString()));
+
+            assertEquals(ORDERED_MODULES, backupCalls);
+            assertTrue(backupConsumerMap.containsKey("late"));
+            assertFalse(backupConsumerMap.containsKey("omega"));
+        } finally {
+            deRegisterOrderedModules();
+            deRegisterMethods("late");
+        }
+    }
+
+    @Test
+    @DisplayName("A restore runs the modules registered when it started, even if a module changes the registry")
+    public void applyRestoreMethods_registryChangedDuringRestore() throws Exception {
+        final List<String> restoreCalls = new java.util.ArrayList<>();
+        try {
+            registerModulesThatChangeTheRegistry(false, restoreCalls);
+
+            assertDoesNotThrow(() -> cut.applyRestoreMethods(RESULT_NODE, null, baseDir.toString()));
+
+            assertEquals(ORDERED_MODULES, restoreCalls);
+            assertTrue(restoreConsumerMap.containsKey("late"));
+            assertFalse(restoreConsumerMap.containsKey("omega"));
+        } finally {
+            deRegisterOrderedModules();
+            deRegisterMethods("late");
+        }
+    }
+
+    @Test
+    @DisplayName("The backup service registers the TDB module before the labels module")
+    public void constructor_registersTdbBeforeLabels() {
+        backupConsumerMap.clear();
+        restoreConsumerMap.clear();
+
+        new DatasetBackupService_Test(mockRegistry);
+
+        final List<String> expected = List.of(DatasetBackupService.MODULE_TDB, DatasetBackupService.MODULE_LABELS);
+        assertEquals(expected, List.copyOf(backupConsumerMap.keySet()));
+        assertEquals(expected, List.copyOf(restoreConsumerMap.keySet()));
+    }
+
+    private static List<String> iterator2List(java.util.Iterator<String> it) {
+        final List<String> list = new java.util.ArrayList<>();
+        it.forEachRemaining(list::add);
+        return list;
+    }
+
     public void doNothing(DataAccessPoint dataAccessPoint, String path, ObjectNode resultNode) {
         resultNode.put("success", true);
     }

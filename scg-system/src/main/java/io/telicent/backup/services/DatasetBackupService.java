@@ -64,7 +64,6 @@ import java.time.Duration;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
@@ -131,8 +130,32 @@ public class DatasetBackupService {
      */
     static final String MODULE_LABELS = "labels";
 
-    static final ConcurrentHashMap<String, TriConsumer<DataAccessPoint, String, ObjectNode>> backupConsumerMap = new ConcurrentHashMap<>();
-    static final ConcurrentHashMap<String, TriConsumer<DataAccessPoint, String, ObjectNode>> restoreConsumerMap = new ConcurrentHashMap<>();
+    /*
+     * Registered backup and restore consumers, applied in registration order.
+     *
+     * The order is part of the contract, not an accident of hashing: it decides which stores have already been
+     * replaced when a restore is interrupted, so it must be the same on every run.  Each map is therefore a
+     * LinkedHashMap (insertion ordered) wrapped by Collections.synchronizedMap; re-registering an existing key replaces
+     * its consumer but keeps its original position.
+     *
+     * A synchronizedMap does not lock iteration, so applyBackUpMethods/applyRestoreMethods never iterate these maps
+     * directly: they loop over List.copyOf(map.entrySet()).  That copy is atomic without an explicit lock, because
+     * List.copyOf copies through the entry set's toArray(), which a synchronized map's views run under the map's own
+     * lock.  A long running backup or restore therefore never holds the lock, and registering a module meanwhile cannot
+     * break the loop.
+     *
+     * With SCG's module list (SmartCacheGraph.modules()) the resulting order is:
+     *   1. "kafka"  - registered by FMod_FusekiKafkaSCG in its prepare() phase
+     *   2. "tdb"    - registered by the DatasetBackupService constructor, called from FMod_BackupData.configured()
+     *   3. "labels" - registered straight after "tdb" by the same constructor
+     * "tdb" deliberately comes before "labels": the labels store is replaced irreversibly, so it is only touched once
+     * the triple store restore has succeeded and the restore's write transaction is known to still be held (see
+     * applyRestoreMethods).
+     */
+    static final Map<String, TriConsumer<DataAccessPoint, String, ObjectNode>> backupConsumerMap =
+            Collections.synchronizedMap(new LinkedHashMap<>());
+    static final Map<String, TriConsumer<DataAccessPoint, String, ObjectNode>> restoreConsumerMap =
+            Collections.synchronizedMap(new LinkedHashMap<>());
 
     public DatasetBackupService(DataAccessPointRegistry dapRegistry, KeyPair keyPair, DataSecurityPlugin dataSecurityPlugin) throws IOException, PGPException {
         LOG.info("Backup encryption is enabled.");
@@ -387,7 +410,8 @@ public class DatasetBackupService {
      * @param backupPath      the path to backup to
      */
     public void applyBackUpMethods(ObjectNode moduleJSON, DataAccessPoint dataAccessPoint, String backupPath) throws DataSecurityException {
-        for (Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>> entry : backupConsumerMap.entrySet()) {
+        // Loop over an atomic copy, never the synchronized map itself: see backupConsumerMap
+        for (Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>> entry : List.copyOf(backupConsumerMap.entrySet())) {
             ObjectNode node = OBJECT_MAPPER.createObjectNode();
             String modBackupPath = backupPath + "/" + entry.getKey() + "/";
             node.put("folder", modBackupPath);
@@ -814,7 +838,8 @@ public class DatasetBackupService {
         // the triple store rolls back while a later consumer would still replace the labels files irreversibly:
         // the backup's labels over data that is no longer the backup's. Stop at the first one to lose the txn.
         final boolean transactional = lockTarget != null && lockTarget.isInTransaction();
-        for (Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>> entry : restoreConsumerMap.entrySet()) {
+        // Loop over an atomic copy, never the synchronized map itself: see restoreConsumerMap
+        for (Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>> entry : List.copyOf(restoreConsumerMap.entrySet())) {
             ObjectNode node = OBJECT_MAPPER.createObjectNode();
             String modRestorePath = restorePath + "/" + entry.getKey() + "/";
             node.put("folder", modRestorePath);
