@@ -25,6 +25,10 @@
     - Telicent Java 21 Base Image upgraded to 1.2.85 for both the graph and deletion worker
     - Spring Boot upgraded to 4.2.0 and Tomcat to 11.0.29 in the deletion worker, alongside other dependency updates
     - Added intermediate build numbers for the graph and deletion worker
+- Bumped the `graph` Helm chart to 0.2.5 so that the Istio authorization policy change made in 1.2.7 actually ships.
+  That release added `/$/backups/restore-state` to the policy alongside the endpoint, but left the chart version at
+  0.2.4, so a deployment pinned to that chart version kept the old policy and Istio rejected the endpoint with
+  `RBAC: access denied` even when running the 1.2.7 image.
 
 ## 1.2.7
 - Build improvements:
