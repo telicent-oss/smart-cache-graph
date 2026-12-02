@@ -1,5 +1,10 @@
 # Smart Cache Graph
 
+## 1.2.9
+- Performance improvements by updating RDF ABAC to v4.2.5
+  - Removed bloom filter from RocksDB for increased label store performance over 4M entries.  
+  - Moved ABAC filtering within SPARQL index scans for massively increased performance across named graphs.  
+
 ## 1.2.8
 
 - Kafka distribution acceptance:

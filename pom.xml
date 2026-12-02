@@ -114,7 +114,7 @@
 
     <!-- Dependency versions -->
     <!-- Internal dependencies -->
-    <dependency.rdf-abac>4.2.4</dependency.rdf-abac>
+    <dependency.rdf-abac>4.2.5</dependency.rdf-abac>
     <dependency.fuseki-kafka>3.4.4</dependency.fuseki-kafka>
     <dependency.jena>6.3.0</dependency.jena>
     <dependency.graphql>0.12.4</dependency.graphql>
