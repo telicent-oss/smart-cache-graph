@@ -17,6 +17,8 @@ package io.telicent.backup.services;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.telicent.backup.utils.BackupUtils;
+import io.telicent.backup.utils.CompressionUtils;
+import io.telicent.backup.utils.EncryptionUtils;
 import io.telicent.core.DatasetMaintenanceRegistry;
 import io.telicent.core.FMod_RequestIDFilter;
 import io.telicent.core.RestoreMarkerStore;
@@ -52,6 +54,7 @@ import io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
@@ -103,6 +106,11 @@ public class TestRestoreWithKafkaPause {
     private static final String RESUME = "resume";
     private static final String RESTORE_SHOULD_SUCCEED = "Restore should succeed: ";
     private static final String MISSING_DATASET = "missing";
+    private static final String UNKNOWN_DATASET = "unknown-ds";
+    private static final String UNKNOWN_DATASET_DOES_NOT_EXIST = UNKNOWN_DATASET + " does not exist";
+    private static final String PRIVATE_KEY = "private.asc";
+    private static final String PUBLIC_KEY = "public.asc";
+    private static final String PASSKEY = "dummy";
 
     private DataAccessPointRegistry mockRegistry;
     private DatasetGraphABAC dsg;
@@ -456,21 +464,8 @@ public class TestRestoreWithKafkaPause {
     public void givenUndecryptableBackup_whenRestoreDatasets_thenFailsWithoutRollbackPoint() throws Exception {
         // Given
         // encryption enabled, and a backup that is not valid PGP
-        if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
-            Security.addProvider(new BouncyCastleProvider());
-        }
-        Path keys = Files.createTempDirectory("scg-restore-keys");
-        Path privateKey = keys.resolve("private.asc");
-        Path publicKey = keys.resolve("public.asc");
-        try (OutputStream privateOut = Files.newOutputStream(privateKey);
-             OutputStream publicOut = Files.newOutputStream(publicKey)) {
-            RSAKeyPairGenerator.generateAndExportKeyRing(privateOut, publicOut, "test@example.org",
-                                                         "dummy".toCharArray(), true);
-        }
-        DatasetBackupService encrypted =
-                new DatasetBackupService(mockRegistry,
-                                         new KeyPair(privateKey.toUri().toURL(), publicKey.toUri().toURL(), "dummy"),
-                                         mock(DataSecurityPlugin.class));
+        Path keys = generateKeys();
+        DatasetBackupService encrypted = encryptedService(keys);
         Files.write(baseDir.resolve("2.zip.enc"), "definitely not PGP".getBytes(StandardCharsets.UTF_8));
         List<String> before = backupDirEntries();
 
@@ -481,10 +476,145 @@ public class TestRestoreWithKafkaPause {
             assertEquals(before, backupDirEntries(),
                          "No rollback point may be written, nor a (partial) decrypted zip left behind");
         } finally {
-            try (Stream<Path> paths = Files.walk(keys)) {
-                paths.sorted(Comparator.reverseOrder()).map(Path::toFile).forEach(java.io.File::delete);
-            }
+            deleteRecursively(keys);
         }
+    }
+
+    @Test
+    public void givenEncryptedBackup_whenRestoreDatasets_thenDecryptedBeforeTheChecks() throws Exception {
+        // Given
+        // an encrypted backup of a dataset this server doesn't have, so its check fails
+        Path keys = generateKeys();
+        DatasetBackupService encrypted = encryptedService(keys);
+        Path staging = Files.createDirectories(baseDir.resolve("staging").resolve(UNKNOWN_DATASET).resolve("tdb"));
+        Files.createFile(staging.resolve(UNKNOWN_DATASET + BACKUP_FILE_SUFFIX));
+        Path zip = baseDir.resolve("3.zip");
+        CompressionUtils.zipDirectory(baseDir.resolve("staging"), zip, true);
+        try (InputStream privateKey = Files.newInputStream(keys.resolve(PRIVATE_KEY))) {
+            new EncryptionUtils(privateKey, PASSKEY).encryptFile(zip, baseDir.resolve("3.zip.enc"),
+                                                                 keys.resolve(PUBLIC_KEY).toUri().toURL());
+        }
+        Files.delete(zip);
+        List<String> before = backupDirEntries();
+
+        try {
+            // When
+            encrypted.restoreDatasets("3", resultNode);
+
+            // Then
+            // the dataset inside the archive was found, so it was decrypted and unzipped; its check then failed, so
+            // no rollback point was taken, and no decrypted zip is left behind
+            assertTrue(resultNode.path(REASON).asText().contains(UNKNOWN_DATASET_DOES_NOT_EXIST),
+                       GOT + resultNode);
+            assertFalse(resultNode.has(ROLLBACK_POINT_BACKUP_ID));
+            assertFalse(Files.exists(zip), "The decrypted zip must not be left behind");
+            assertEquals(before, backupDirEntries().stream().filter(name -> !name.equals("3")).toList());
+        } finally {
+            deleteRecursively(keys);
+        }
+    }
+
+    @Test
+    public void givenPauseThrows_whenRestoreDatasets_thenCheckFailsWithoutRollbackPoint() throws Exception {
+        // Given
+        FusekiProjector projector = mock(FusekiProjector.class);
+        doThrow(new IllegalStateException("pause broke")).when(projector).requestPause();
+        registerDrivers(DAP_NAME, mockDriverFor(projector));
+
+        // When
+        cut.restoreDatasets("1", resultNode);
+
+        // Then
+        assertEquals("Pre-restore check: Failed to pause Kafka ingest: pause broke",
+                     resultNode.path(DATASET_NAME).path(REASON).asText());
+        assertFalse(resultNode.has(ROLLBACK_POINT_BACKUP_ID));
+        assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
+    }
+
+    @Test
+    public void givenCheckFailsUnexpectedly_whenRestoreDatasets_thenCheckFailsWithoutRollbackPoint() throws Exception {
+        // Given
+        // an Error, which the check itself doesn't catch, so it surfaces from the check's thread
+        FusekiProjector projector = mock(FusekiProjector.class);
+        doThrow(new Error("pause exploded")).when(projector).requestPause();
+        registerDrivers(DAP_NAME, mockDriverFor(projector));
+
+        // When
+        cut.restoreDatasets("1", resultNode);
+
+        // Then
+        assertEquals("Pre-restore check: Failed unexpectedly: pause exploded",
+                     resultNode.path(DATASET_NAME).path(REASON).asText());
+        assertFalse(resultNode.has(ROLLBACK_POINT_BACKUP_ID));
+        assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
+    }
+
+    @Test
+    public void givenInterrupted_whenRestoreDatasets_thenEveryCheckFailsWithoutRollbackPoint() throws Exception {
+        // Given
+        Thread.currentThread().interrupt();
+        boolean stillInterrupted;
+        try {
+            // When
+            cut.restoreDatasets("1", resultNode);
+        } finally {
+            stillInterrupted = Thread.interrupted();
+        }
+
+        // Then
+        assertTrue(stillInterrupted, "The interrupt must be preserved");
+        assertEquals("Pre-restore check: Interrupted while running the pre-restore check",
+                     resultNode.path(DATASET_NAME).path(REASON).asText());
+        assertFalse(resultNode.has(ROLLBACK_POINT_BACKUP_ID));
+        assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
+    }
+
+    @Test
+    public void givenUnknownDataset_whenRestoreDataset_thenFails() {
+        // When
+        boolean restored = cut.restoreDataset(baseDir.resolve("1").toString(), UNKNOWN_DATASET, resultNode);
+
+        // Then
+        assertFalse(restored);
+        assertEquals(UNKNOWN_DATASET_DOES_NOT_EXIST, resultNode.path(UNKNOWN_DATASET).path(REASON).asText());
+    }
+
+    @Test
+    public void givenMaintenanceInProgress_whenRestoreDataset_thenFails() throws Exception {
+        // Given
+        // a managed dataset that another maintenance operation holds
+        DatasetGraphSwitchable switchable = managedDataset();
+        DatasetMaintenanceRegistry.MaintenanceHandle compaction =
+                DatasetMaintenanceRegistry.begin(switchable, DAP_NAME,
+                                                 DatasetMaintenanceRegistry.MaintenanceOperation.COMPACTION)
+                                          .orElseThrow();
+        try {
+            // When
+            boolean restored = cut.restoreDataset(baseDir.resolve("1").toString(), DATASET_NAME, resultNode);
+
+            // Then
+            assertFalse(restored);
+            assertEquals("Another maintenance operation is already in progress.",
+                         resultNode.path(DATASET_NAME).path(REASON).asText());
+            assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
+        } finally {
+            DatasetMaintenanceRegistry.end(compaction);
+        }
+    }
+
+    @Test
+    public void givenDatasetWithoutDataService_whenBackupDataset_thenReportedAsNotExisting() {
+        // Given
+        DataAccessPoint ghost = mock(DataAccessPoint.class);
+        when(ghost.getName()).thenReturn("/" + UNKNOWN_DATASET);
+        when(mockRegistry.accessPoints()).thenReturn(List.of(ghost));
+
+        // When
+        cut.backupDataset(UNKNOWN_DATASET, resultNode);
+
+        // Then
+        assertEquals(UNKNOWN_DATASET_DOES_NOT_EXIST,
+                     resultNode.path("datasets").path(0).path(REASON).asText(), GOT + resultNode);
     }
 
     @Test
@@ -517,13 +647,7 @@ public class TestRestoreWithKafkaPause {
     public void givenManagedDataset_whenProbing_thenDatasetClaimedWithoutBlockingRequests() throws Exception {
         // Given
         // a dataset the maintenance registry manages
-        Path container = Files.createDirectories(baseDir.resolve("dsg"));
-        Files.createDirectories(container.resolve("Data-0001"));
-        DatasetGraphSwitchable switchable =
-                new DatasetGraphSwitchable(container, null, DatasetGraphFactory.createTxnMem());
-        DataAccessPoint dap = new DataAccessPoint(DAP_NAME, DataService.newBuilder().dataset(switchable).build());
-        when(mockRegistry.get(DAP_NAME)).thenReturn(dap);
-        when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
+        DatasetGraphSwitchable switchable = managedDataset();
 
         // ... and a projector that, on the probe's pause, records what the maintenance registry allows
         List<String> observed = Collections.synchronizedList(new ArrayList<>());
@@ -675,6 +799,54 @@ public class TestRestoreWithKafkaPause {
             assertTrue(resultNode.has(ROLLBACK_POINT_BACKUP_ID), GOT + resultNode);
         } finally {
             FKRegistry.get().unregister(List.of("nested-topic"), connector);
+        }
+    }
+
+    /**
+     * Generates a PGP key pair, as {@link #PRIVATE_KEY} and {@link #PUBLIC_KEY}, protected by {@link #PASSKEY}
+     *
+     * @return Directory holding the keys; delete it once done
+     */
+    private static Path generateKeys() throws Exception {
+        if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
+            Security.addProvider(new BouncyCastleProvider());
+        }
+        Path keys = Files.createTempDirectory("scg-restore-keys");
+        try (OutputStream privateOut = Files.newOutputStream(keys.resolve(PRIVATE_KEY));
+             OutputStream publicOut = Files.newOutputStream(keys.resolve(PUBLIC_KEY))) {
+            RSAKeyPairGenerator.generateAndExportKeyRing(privateOut, publicOut, "test@example.org",
+                                                         PASSKEY.toCharArray(), true);
+        }
+        return keys;
+    }
+
+    /**
+     * A real (not test double) backup service that encrypts and decrypts with the keys in the given directory
+     */
+    private DatasetBackupService encryptedService(Path keys) throws Exception {
+        return new DatasetBackupService(mockRegistry,
+                                        new KeyPair(keys.resolve(PRIVATE_KEY).toUri().toURL(),
+                                                    keys.resolve(PUBLIC_KEY).toUri().toURL(), PASSKEY),
+                                        mock(DataSecurityPlugin.class));
+    }
+
+    /**
+     * Registers a dataset the maintenance registry manages, in place of the default one
+     */
+    private DatasetGraphSwitchable managedDataset() throws Exception {
+        Path container = Files.createDirectories(baseDir.resolve("dsg"));
+        Files.createDirectories(container.resolve("Data-0001"));
+        DatasetGraphSwitchable switchable =
+                new DatasetGraphSwitchable(container, null, DatasetGraphFactory.createTxnMem());
+        DataAccessPoint dap = new DataAccessPoint(DAP_NAME, DataService.newBuilder().dataset(switchable).build());
+        when(mockRegistry.get(DAP_NAME)).thenReturn(dap);
+        when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
+        return switchable;
+    }
+
+    private static void deleteRecursively(Path dir) throws Exception {
+        try (Stream<Path> paths = Files.walk(dir)) {
+            paths.sorted(Comparator.reverseOrder()).map(Path::toFile).forEach(java.io.File::delete);
         }
     }
 

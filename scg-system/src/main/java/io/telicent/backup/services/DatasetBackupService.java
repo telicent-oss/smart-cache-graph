@@ -659,11 +659,8 @@ public class DatasetBackupService {
      * @return Dataset names, as the backup's directory names; empty if there is nothing to restore
      */
     private List<String> resolveRestoreTargets(String restorePath, String specificDataset, ObjectNode response) {
-        if (!checkPathExistsAndIsDir(restorePath)) {
-            response.put(REASON, RESTORE_PATH_UNSUITABLE + restorePath);
-            response.put(SUCCESS, false);
-            return List.of();
-        }
+        // Also empty if the path isn't a directory, though by now it always is: restoreDatasets() returned early
+        // if neither it nor an archive of it existed, and unzipping an archive creates it
         List<String> datasets = getSubdirectoryNames(restorePath);
         if (datasets.isEmpty()) {
             response.put(REASON, RESTORE_PATH_UNSUITABLE + restorePath);
