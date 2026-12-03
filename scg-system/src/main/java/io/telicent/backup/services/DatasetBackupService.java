@@ -741,13 +741,45 @@ public class DatasetBackupService {
      */
     private Map<String, String> runProbes(List<String> targets) {
         Map<String, String> failures = new HashMap<>();
+        // Closing the pool waits for any probe still running to finish, so each has released its maintenance claim
+        // and ingest pause before the restore goes on
+        try (ExecutorService executor = newProbeExecutor(targets.size())) {
+            if (!probeInRounds(executor, targets, failures)) {
+                LOG.warn("[RESTORE] Interrupted during pre-restore checks; aborting restore");
+                failures.clear();
+                for (String datasetName : targets) {
+                    failures.put(datasetName, "Interrupted while running the pre-restore check");
+                }
+            }
+        }
+        return failures;
+    }
+
+    /**
+     * Creates the thread pool the probes of one restore run on
+     *
+     * @param datasets How many datasets will be probed
+     * @return Thread pool, of at most {@link #MAX_PARALLEL_PROBES} daemon threads
+     */
+    private static ExecutorService newProbeExecutor(int datasets) {
         AtomicInteger threads = new AtomicInteger();
-        ExecutorService executor =
-                Executors.newFixedThreadPool(Math.clamp(targets.size(), 1, MAX_PARALLEL_PROBES), r -> {
-                    Thread t = new Thread(r, "restore-probe-" + threads.incrementAndGet());
-                    t.setDaemon(true);
-                    return t;
-                });
+        return Executors.newFixedThreadPool(Math.clamp(datasets, 1, MAX_PARALLEL_PROBES), r -> {
+            Thread t = new Thread(r, "restore-probe-" + threads.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    /**
+     * Runs the probes, a round at a time, see {@link #runProbes(List)}
+     *
+     * @param executor Thread pool to run the probes on
+     * @param targets  Datasets to probe
+     * @param failures Receives why each dataset that failed its probe cannot be restored
+     * @return True if every probe ran; false if interrupted, when the probes still running have been interrupted too
+     * and the calling thread's interrupt status is restored
+     */
+    private boolean probeInRounds(ExecutorService executor, List<String> targets, Map<String, String> failures) {
         // Carry the logging context (e.g. the request ID) over to the probe threads, so their log lines are still tied
         // to the request that started the restore
         Map<String, String> loggingContext = MDC.getCopyOfContextMap();
@@ -755,16 +787,8 @@ public class DatasetBackupService {
             for (List<String> round : groupByDisjointConnectors(targets, this::connectorKeysOf)) {
                 Map<String, Future<String>> probes = new LinkedHashMap<>();
                 for (String datasetName : round) {
-                    probes.put(datasetName, executor.submit(() -> {
-                        if (loggingContext != null) {
-                            MDC.setContextMap(loggingContext);
-                        }
-                        try {
-                            return probeRestorePreconditions(datasetName);
-                        } finally {
-                            MDC.clear();
-                        }
-                    }));
+                    probes.put(datasetName, executor.submit(() -> probeWithLoggingContext(datasetName,
+                                                                                          loggingContext)));
                 }
                 for (Map.Entry<String, Future<String>> probe : probes.entrySet()) {
                     String failure = awaitProbe(probe.getKey(), probe.getValue());
@@ -773,19 +797,30 @@ public class DatasetBackupService {
                     }
                 }
             }
+            return true;
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            LOG.warn("[RESTORE] Interrupted during pre-restore checks; aborting restore");
-            failures.clear();
-            for (String datasetName : targets) {
-                failures.put(datasetName, "Interrupted while running the pre-restore check");
-            }
-        } finally {
-            // Every probe has finished by now, unless interrupted, when this interrupts those still running. Each
-            // releases its own maintenance claim and ingest pause as it ends.
             executor.shutdownNow();
+            Thread.currentThread().interrupt();
+            return false;
         }
-        return failures;
+    }
+
+    /**
+     * Probes a dataset on a probe thread, with the logging context of the thread that started the restore
+     *
+     * @param datasetName    Dataset
+     * @param loggingContext Logging context to use, if any
+     * @return Why the dataset cannot be restored, or {@code null} if it can
+     */
+    private String probeWithLoggingContext(String datasetName, Map<String, String> loggingContext) {
+        if (loggingContext != null) {
+            MDC.setContextMap(loggingContext);
+        }
+        try {
+            return probeRestorePreconditions(datasetName);
+        } finally {
+            MDC.clear();
+        }
     }
 
     /**
