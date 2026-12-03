@@ -1,5 +1,36 @@
 # Smart Cache Graph
 
+## 1.2.9
+- Performance improvements by updating RDF ABAC to v4.2.5
+  - Removed bloom filter from RocksDB for increased label store performance over 4M entries.  
+  - Moved ABAC filtering within SPARQL index scans for massively increased performance across named graphs.  
+
+## 1.2.8
+
+- Kafka distribution acceptance:
+    - With named-graph routing and lifecycle tracking (or an external lifecycle state file) enabled, ingest now uses
+      the shared Distribution Acceptance Sink for both labelled datasets and plain Fuseki sinks
+    - Unknown and `Unregistered` distributions are now rejected by default after a registration grace period
+      (30 seconds by default). Producers must register distributions before ingest, or deployments must set
+      `DISTRIBUTION_REJECT_UNREGISTERED=false` to retain the previous behaviour of accepting unregistered data
+    - Configure the grace period with `DISTRIBUTION_UNREGISTERED_GRACE_PERIOD` and the interval between checks with
+      `DISTRIBUTION_UNREGISTERED_GRACE_CHECK_INTERVAL`. The grace-period wait holds the dataset write transaction
+      and can delay other writes and lifecycle graph deletions
+    - The first event for a rejected unregistered or deleted distribution is sent for dead-letter handling;
+      subsequent events are discarded until registration is observed or an event is accepted
+    - Kafka connectors now wait for the lifecycle tracker to finish startup checks and catch up before ingest starts.
+      HTTP remains available during catch-up, with readiness false; tracker startup failures leave ingestion stopped
+      and the service unready
+    - Externally maintained lifecycle state files are reloaded on demand when tracking is disabled; unavailable files,
+      application mismatches and unrecognised state names reject ingest. See `README.md` for configuration details
+- Backup and restore modules now run in registration order: Kafka, triple store, then security labels. This ensures
+  the labels store is only replaced after the triple store restore succeeds
+- Build improvements:
+    - Apache Jena upgraded to 6.3.0, Smart Caches Core to 1.12.0 and RDF-ABAC to 4.2.3
+    - Telicent Java 21 Base Image upgraded to 1.2.85 for both the graph and deletion worker
+    - Spring Boot upgraded to 4.2.0 and Tomcat to 11.0.29 in the deletion worker, alongside other dependency updates
+    - Added intermediate build numbers for the graph and deletion worker
+
 ## 1.2.7
 - Build improvements:
   - improved liveness probes
