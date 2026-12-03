@@ -234,6 +234,29 @@ class TestRestoreMarkers {
         }
     }
 
+    @Test
+    void givenRestoreRefusedByPreRestoreCheck_whenFinished_thenNoMarkerIsWritten() throws Exception {
+        // A restore refused before the rollback point - here because another maintenance operation holds the dataset -
+        // never reaches the dataset at all, so it must not leave it looking half restored
+        final var maintenance = io.telicent.core.DatasetMaintenanceRegistry.begin(
+                dataset, DAP_NAME, io.telicent.core.DatasetMaintenanceRegistry.MaintenanceOperation.BACKUP);
+        assertTrue(maintenance.isPresent());
+        try {
+            final ObjectNode result = OBJECT_MAPPER.createObjectNode();
+            cut.restoreDatasets("1", result);
+
+            assertFalse(result.path("success").asBoolean(true), "The restore should have been refused");
+            assertTrue(result.path(DATASET_NAME).path("reason").asText().startsWith("Pre-restore check: "),
+                       "Got: " + result);
+            assertFalse(result.has("rollback-point-backup-id"), "No rollback point should have been taken");
+            assertEquals(0, DatasetBackupService_Test.getCallCount(RESTORE_TDB));
+            assertFalse(markerFileExists(), "Nothing was restored, so nothing should be recorded");
+            assertTrue(RestoreMarkerStore.marker(dataset).isEmpty());
+        } finally {
+            io.telicent.core.DatasetMaintenanceRegistry.end(maintenance.get());
+        }
+    }
+
     private ObjectNode restore() {
         final ObjectNode result = OBJECT_MAPPER.createObjectNode();
         cut.restoreDataset(restorePath.toString(), DATASET_NAME, result);

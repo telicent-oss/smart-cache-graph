@@ -583,6 +583,82 @@ public class TestBackupData {
     }
 
     @Test
+    public void givenMissingBackup_whenRestoreBackup_thenFailsWithoutRollbackPoint() throws IOException {
+        // given
+        server = buildServer("--port=0", "--mem", "/ds");
+        List<String> before = backupDirectoryEntries();
+        // when
+        HttpResponse<InputStream> restoreResponse = makeAuthPOSTCallWithPath(server, "$/backups/restore/42", "test");
+        // then
+        assertEquals(200, restoreResponse.statusCode());
+        Map result = convertToMap(restoreResponse);
+        assertEquals(false, result.get("success"), () -> "Got: " + result);
+        assertEquals(false, result.get("backup-success"), () -> "Got: " + result);
+        assertTrue(result.get("reason").toString().contains("no rollback point was taken"), () -> "Got: " + result);
+        assertFalse(result.containsKey("rollback-point-backup-id"));
+        assertEquals(before, backupDirectoryEntries(), "No rollback point backup may be written");
+        assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
+    }
+
+    @Test
+    public void givenMissingBackup_whenRestoreBackupAsync_thenJobResultReportsFailureWithoutRollbackPoint()
+            throws IOException {
+        // given
+        server = buildServer("--port=0", "--mem", "/ds");
+        List<String> before = backupDirectoryEntries();
+        // when
+        HttpResponse<InputStream> submitResponse =
+                makeAuthPOSTCallWithPath(server, "$/backups/restore/42?async=true", "test");
+        assertEquals(202, submitResponse.statusCode());
+        Map job = waitForJob((String) convertToMap(submitResponse).get("job-id"));
+        // then
+        // This pins down CURRENT behaviour: a restore that could not start still returns HTTP 200, so its job
+        // is reported as SUCCEEDED and only the result says it failed. If that becomes a non-2xx status this test will need to be updated.
+        assertEquals("SUCCEEDED", job.get("status"));
+        assertEquals(200, job.get("http-status"));
+        Map result = (Map) job.get("result");
+        assertEquals(false, result.get("success"), () -> "Got: " + result);
+        assertEquals(false, result.get("backup-success"), () -> "Got: " + result);
+        assertTrue(result.get("reason").toString().contains("no rollback point was taken"), () -> "Got: " + result);
+        assertFalse(result.containsKey("rollback-point-backup-id"));
+        assertEquals(before, backupDirectoryEntries(), "No rollback point backup may be written");
+    }
+
+    @Test
+    public void givenBackupOfRealDataset_whenRestoreBackup_thenRollbackPointTakenAndDatasetRestored()
+            throws IOException {
+        // given
+        // a staged backup "1" of dataset "ds", and a server serving that dataset
+        Path tdb = backupDirectory.resolve("1").resolve("ds").resolve("tdb");
+        Files.createDirectories(tdb);
+        Files.createFile(tdb.resolve("ds_backup.nq.gz"));
+        server = buildServer("--port=0", "--mem", "/ds");
+        // when
+        HttpResponse<InputStream> restoreResponse = makeAuthPOSTCallWithPath(server, "$/backups/restore/1", "test");
+        // then
+        assertEquals(200, restoreResponse.statusCode());
+        Map result = convertToMap(restoreResponse);
+        assertEquals(true, result.get("success"), () -> "Got: " + result);
+        assertTrue(result.containsKey("rollback-point-backup-id"), () -> "Got: " + result);
+        assertTrue(((Map) result.get("backup-success")).containsKey("ds"), () -> "Got: " + result);
+        Map dataset = (Map) result.get("ds");
+        assertEquals(true, ((Map) dataset.get("tdb")).get("success"), () -> "Got: " + result);
+        // The rollback point covers the one dataset, and is taken before that dataset is restored
+        assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
+        assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
+        String rollbackId = result.get("rollback-point-backup-id").toString();
+        assertTrue(Files.exists(backupDirectory.resolve(rollbackId + ".zip"))
+                   || Files.isDirectory(backupDirectory.resolve(rollbackId)),
+                   "Rollback point backup " + rollbackId + " should have been written");
+    }
+
+    private List<String> backupDirectoryEntries() throws IOException {
+        try (var entries = Files.list(backupDirectory)) {
+            return entries.map(p -> p.getFileName().toString()).sorted().toList();
+        }
+    }
+
+    @Test
     public void test_restoreBackup_error() {
         // given
         testModule = new FMod_BackupData_Null();

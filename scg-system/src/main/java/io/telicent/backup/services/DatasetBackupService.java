@@ -55,6 +55,7 @@ import org.apache.jena.tdb2.store.DatasetGraphSwitchable;
 import org.bouncycastle.openpgp.PGPException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -65,8 +66,14 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -318,9 +325,19 @@ public class DatasetBackupService {
      * @param datasetName the name of the dataset to back up
      * @param response the node to add metadata of process to
      */
+    public void backupDataset(String datasetName, ObjectNode response) {
+        backupDatasets(requestIsEmpty(datasetName) ? null : List.of(datasetName), response);
+    }
+
+    /**
+     * Perform a backup of all datasets, or of just the named ones.
+     *
+     * @param datasetNames the (sanitised) names of the datasets to back up, or {@code null} for all of them
+     * @param response the node to add metadata of process to
+     */
     // S3776: Keep dataset selection, maintenance locking and per-dataset backup outcomes in one pass.
     @SuppressWarnings("java:S3776")
-    public void backupDataset(String datasetName, ObjectNode response) {
+    void backupDatasets(Collection<String> datasetNames, ObjectNode response) {
         ZonedDateTime startTime = ZonedDateTime.now(ZoneId.systemDefault());
         String backupPath = getBackUpDir();
         int backupID = getNextDirectoryNumberAndCreate(backupPath);
@@ -332,7 +349,8 @@ public class DatasetBackupService {
         for (DataAccessPoint dataAccessPoint : dapRegistry.accessPoints()) {
             String dataAccessPointName = dataAccessPoint.getName();
             String sanitizedDataAccessPointName = sanitiseName(dataAccessPointName);
-            if (requestIsEmpty(datasetName) || sanitizedDataAccessPointName.equalsIgnoreCase(datasetName)) {
+            if (datasetNames == null
+                    || datasetNames.stream().anyMatch(sanitizedDataAccessPointName::equalsIgnoreCase)) {
                 ObjectNode datasetJSON = OBJECT_MAPPER.createObjectNode();
                 datasetJSON.put(DATASET_NAME, sanitizedDataAccessPointName);
                 if (dataAccessPoint.getDataService() == null) {
@@ -484,6 +502,19 @@ public class DatasetBackupService {
 
     /**
      * Restore the system with the files located by the ID
+     * <p>
+     * Taking the rollback point backup can take a long time, so some checks are carried out first, and a restore that cannot start fails without taking one:
+     * </p>
+     * <ol>
+     *     <li>the backup must exist, and is decompressed (and decrypted) up front;</li>
+     *     <li>each dataset to restore must exist and not be under another maintenance operation, and the Kafka
+     *     projectors feeding it must reach a safe pause point. That pause is only a probe and is released straight
+     *     away, so ingest is not held paused while the rollback point is taken;</li>
+     *     <li>the rollback point is then taken, of just the datasets that passed those checks, so restoring it puts
+     *     back exactly what this restore replaced;</li>
+     *     <li>those datasets are restored, each pausing ingest again for the restore proper. Datasets that failed the
+     *     checks are reported as failed and the others are still restored.</li>
+     * </ol>
      *
      * @param restoreId the subdirectory to use
      * @param response a node of the results
@@ -509,35 +540,77 @@ public class DatasetBackupService {
         String restorePath = getBackUpDir() + "/" + restoreId;
         response.put("restorePath", restorePath);
 
-        createRollbackPoint(restoreId, specificDatasetIfAny, restorePath, response);
-
-        boolean decompressDir = false;
-        if (checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX)) {
-            unzipDirectory(restorePath + ZIP_SUFFIX, restorePath);
-            decompressDir = true;
-        } else if (checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX)) {
-            final Path encZipFilePath = Path.of(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX);
-            final Path decryptedZipPath = encryptionUtils.decryptFile(encZipFilePath, Path.of(restorePath + ZIP_SUFFIX));
-            LOG.debug("Successfully decrypted file: {} as {}", encZipFilePath, decryptedZipPath);
-            unzipDirectory(decryptedZipPath, Path.of(restorePath));
-            Files.delete(decryptedZipPath);
-            decompressDir = true;
-        }
-        restoreAvailableDatasets(restorePath, specificDatasetIfAny, response);
-        if(DELETE_GENERATED_FILES && decompressDir) {
-            cleanupDirectory(restorePath);
-        }
-    }
-
-    private void createRollbackPoint(String restoreId, String specificDataset, String restorePath, ObjectNode response) {
+        // Cheap checks on the backup being restored from come first: if it is missing, or cannot be decrypted,
+        // the restore fails here without having taken a rollback point
         if (!checkPathExistsAndIsDir(restorePath) && !checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX)
                 && !checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX)) {
+            response.put(REASON, "Restore path unsuitable: " + restorePath + "; no rollback point was taken");
+            response.put(SUCCESS, false);
             response.put(BACKUP_SUCCESS, false);
             return;
         }
+        boolean decompressDir = false;
+        try {
+            if (checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX)) {
+                decompressDir = true;
+                unzipDirectory(restorePath + ZIP_SUFFIX, restorePath);
+            } else if (checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX)) {
+                decompressDir = true;
+                final Path encZipFilePath = Path.of(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX);
+                final Path decryptedZipPath = Path.of(restorePath + ZIP_SUFFIX);
+                try {
+                    encryptionUtils.decryptFile(encZipFilePath, decryptedZipPath);
+                    LOG.debug("Successfully decrypted file: {} as {}", encZipFilePath, decryptedZipPath);
+                    unzipDirectory(decryptedZipPath, Path.of(restorePath));
+                } finally {
+                    // Never leave a (possibly partial) decrypted zip behind: a later restore would pick it up in
+                    // preference to the encrypted original
+                    Files.deleteIfExists(decryptedZipPath);
+                }
+            }
+
+            // Work out which datasets the backup holds that this restore should apply
+            final List<String> targets = resolveRestoreTargets(restorePath, specificDatasetIfAny, response);
+            if (targets.isEmpty()) {
+                response.put(BACKUP_SUCCESS, false);
+                return;
+            }
+
+            // Check each dataset could be restored right now, including a probe of the Kafka pause handshake.
+            // Any probe pause is released again straight away, so ingest is NOT held paused during the rollback point
+            final List<String> ready = probeRestorePreconditions(targets, response);
+            if (ready.isEmpty()) {
+                response.put(REASON, "Pre-restore checks failed for all datasets; no rollback point was taken. "
+                                     + summariseFailures(targets, response));
+                response.put(SUCCESS, false);
+                response.put(BACKUP_SUCCESS, false);
+                return;
+            }
+
+            // Commit to the expensive rollback point, covering just the datasets about to be restored
+            createRollbackPoint(restoreId, ready, response);
+
+            // Restore proper; each dataset takes its real ingest pause here
+            restoreAvailableDatasets(restorePath, targets, ready, response);
+        } finally {
+            if (DELETE_GENERATED_FILES && decompressDir) {
+                cleanupDirectory(restorePath);
+            }
+        }
+    }
+
+    /**
+     * Takes a rollback point backup of the given datasets, i.e. those a restore is about to replace
+     *
+     * @param restoreId   Identifier of the backup being restored, for the rollback point's description
+     * @param datasets    Datasets to back up, never empty
+     * @param response    Restore response, to record the rollback point's identifier and outcome in
+     */
+    private void createRollbackPoint(String restoreId, List<String> datasets, ObjectNode response) {
         ObjectNode result = OBJECT_MAPPER.createObjectNode();
         result.put(DESCRIPTION, "Rollback point backup for restore " + restoreId);
-        backupDataset(specificDataset.isEmpty() ? null : specificDataset, result);
+        LOG.info("[RESTORE] Taking rollback point backup of {} before restore", datasets);
+        backupDatasets(datasets, result);
         if (result.get(DATASETS) != null && result.get(DATASETS).isArray() && result.get(DATASETS).isEmpty()) {
             response.put(BACKUP_SUCCESS, false);
         } else if (result.has(BACKUP_ID)) {
@@ -549,35 +622,306 @@ public class DatasetBackupService {
         }
     }
 
-    private void restoreAvailableDatasets(String restorePath, String specificDataset, ObjectNode response) {
+    /**
+     * Finds the datasets held in a (decompressed) backup that a restore should apply
+     *
+     * @param restorePath     Directory of the backup being restored
+     * @param specificDataset A single dataset to restore, or empty for all of them
+     * @param response        Restore response, given the reason if there is nothing to restore
+     * @return Dataset names, as the backup's directory names; empty if there is nothing to restore
+     */
+    private List<String> resolveRestoreTargets(String restorePath, String specificDataset, ObjectNode response) {
         if (!checkPathExistsAndIsDir(restorePath)) {
             response.put(REASON, "Restore path unsuitable: " + restorePath);
             response.put(SUCCESS, false);
-            return;
+            return List.of();
         }
         List<String> datasets = getSubdirectoryNames(restorePath);
         if (datasets.isEmpty()) {
             response.put(REASON, "Restore path unsuitable: " + restorePath);
             response.put(SUCCESS, false);
-            return;
+            return List.of();
         }
-        boolean noMatches = true;
-        boolean successSoFar = true;
-        for (String datasetName : datasets) {
-            if (specificDataset.isEmpty() || specificDataset.equalsIgnoreCase(datasetName)) {
-                noMatches = false;
-                successSoFar = successSoFar && restoreDataset(restorePath, datasetName, response);
-            }
-        }
-        if (noMatches) {
+        List<String> targets = datasets.stream()
+                                       .filter(name -> specificDataset.isEmpty()
+                                                       || specificDataset.equalsIgnoreCase(name))
+                                       .toList();
+        if (targets.isEmpty()) {
             response.put(REASON, "No matches for dataset.");
             response.put(SUCCESS, false);
-        } else {
-            response.put(SUCCESS, successSoFar);
+        }
+        return targets;
+    }
+
+    /**
+     * Checks, before any rollback point is taken, whether each dataset could be restored right now: that it exists,
+     * that no other maintenance operation holds it, and that the Kafka projectors feeding it reach a safe pause point.
+     * <p>
+     * The pause is a probe: it is released again straight away, so that ingest keeps running while the (potentially
+     * very long) rollback point backup is taken. The restore itself pauses ingest again, see
+     * {@link #restoreDataset(String, String, ObjectNode)}, and repeats these checks, since things may have changed in
+     * the meantime.
+     * </p>
+     * <p>
+     * Datasets are probed in parallel (at most {@link #MAX_PARALLEL_PROBES} at a time), so that a restore of many
+     * datasets whose projectors cannot pause fails in about one {@link #KAFKA_PAUSE_TIMEOUT}, not one per dataset. The
+     * exception is datasets whose projectors overlap (e.g. {@code /ds} and {@code /ds/sub}, when a projector writes into
+     * {@code /ds/sub}): those are never probed at the same time, as one probe resuming a shared projector would undo
+     * the other's pause. Only the probes run on other threads; the response is written on the calling thread, in
+     * target order.
+     * </p>
+     * <p>
+     * While a dataset is probed it is claimed with a {@link DatasetMaintenanceRegistry.MaintenanceOperation#RESTORE_CHECK}
+     * maintenance operation, so no other maintenance operation can start, and pause ingest, only for the probe to
+     * resume it underneath them. That claim does not reject any request.
+     * </p>
+     * <p>
+     * NB - One way {@link #restoreDataset(String, String, ObjectNode)} can still abort AFTER the rollback point is not
+     * checked here: waiting for in-flight requests to drain ({@link #REQUEST_DRAIN_TIMEOUT}).  That can only be checked
+     * by registering the maintenance operation, which stops any new request being admitted, and holding that for the
+     * whole of the rollback point backup would be worse than the rare late failure it would prevent.
+     * </p>
+     *
+     * @param targets  Datasets the restore would apply
+     * @param response Restore response, given a failed per-dataset entry for each dataset that is not ready
+     * @return The datasets that passed every check, in order
+     */
+    private List<String> probeRestorePreconditions(List<String> targets, ObjectNode response) {
+        Map<String, String> failures = runProbes(targets);
+        List<String> ready = new ArrayList<>();
+        for (String datasetName : targets) {
+            String failure = failures.get(datasetName);
+            if (failure == null) {
+                LOG.info("[RESTORE] Pre-restore check passed for dataset {}", datasetName);
+                ready.add(datasetName);
+            } else {
+                LOG.warn("[RESTORE] Pre-restore check failed for dataset {}: {}", datasetName, failure);
+                ObjectNode datasetNode = OBJECT_MAPPER.createObjectNode();
+                datasetNode.put(DATASET_NAME, datasetName);
+                datasetNode.put(REASON, "Pre-restore check: " + failure);
+                datasetNode.put(SUCCESS, false);
+                response.set(datasetName, datasetNode);
+            }
+        }
+        return ready;
+    }
+
+    /**
+     * Probes the given datasets, see {@link #probeRestorePreconditions(List, ObjectNode)}: in rounds of datasets whose
+     * projectors do not overlap, each round in parallel
+     *
+     * @param targets Datasets to probe
+     * @return Why each dataset that failed its probe cannot be restored; datasets that passed have no entry. If
+     * interrupted, every dataset fails, so that no rollback point is taken.
+     */
+    private Map<String, String> runProbes(List<String> targets) {
+        Map<String, String> failures = new HashMap<>();
+        AtomicInteger threads = new AtomicInteger();
+        ExecutorService executor =
+                Executors.newFixedThreadPool(Math.max(1, Math.min(targets.size(), MAX_PARALLEL_PROBES)), r -> {
+                    Thread t = new Thread(r, "restore-probe-" + threads.incrementAndGet());
+                    t.setDaemon(true);
+                    return t;
+                });
+        // Carry the logging context (e.g. the request ID) over to the probe threads, so their log lines are still tied
+        // to the request that started the restore
+        Map<String, String> loggingContext = MDC.getCopyOfContextMap();
+        try {
+            for (List<String> round : groupByDisjointConnectors(targets, this::connectorKeysOf)) {
+                Map<String, Future<String>> probes = new LinkedHashMap<>();
+                for (String datasetName : round) {
+                    probes.put(datasetName, executor.submit(() -> {
+                        if (loggingContext != null) {
+                            MDC.setContextMap(loggingContext);
+                        }
+                        try {
+                            return probeRestorePreconditions(datasetName);
+                        } finally {
+                            MDC.clear();
+                        }
+                    }));
+                }
+                for (Map.Entry<String, Future<String>> probe : probes.entrySet()) {
+                    String failure = awaitProbe(probe.getKey(), probe.getValue());
+                    if (failure != null) {
+                        failures.put(probe.getKey(), failure);
+                    }
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOG.warn("[RESTORE] Interrupted during pre-restore checks; aborting restore");
+            failures.clear();
+            for (String datasetName : targets) {
+                failures.put(datasetName, "Interrupted while running the pre-restore check");
+            }
+        } finally {
+            // Every probe has finished by now, unless interrupted, when this interrupts those still running. Each
+            // releases its own maintenance claim and ingest pause as it ends.
+            executor.shutdownNow();
+        }
+        return failures;
+    }
+
+    /**
+     * Waits for a dataset's probe to finish
+     *
+     * @param datasetName Dataset
+     * @param probe       The probe
+     * @return Why the dataset cannot be restored, or {@code null} if it can
+     * @throws InterruptedException If interrupted while waiting
+     */
+    private static String awaitProbe(String datasetName, Future<String> probe) throws InterruptedException {
+        try {
+            return probe.get();
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            LOG.error("[RESTORE] Pre-restore check for dataset {} failed unexpectedly", datasetName, cause);
+            return "Failed unexpectedly: " + cause.getMessage();
         }
     }
 
+    /**
+     * The (normalised) names of the Kafka projectors that pausing ingest into a dataset would pause
+     *
+     * @param datasetName Dataset, as the backup names it
+     * @return Projector names; empty if the dataset does not exist, as {@link #probeRestorePreconditions(String)}
+     * judges it (its probe then fails without pausing anything)
+     */
+    private Set<String> connectorKeysOf(String datasetName) {
+        DataAccessPoint dataAccessPoint = getDataAccessPoint(datasetName);
+        if (dataAccessPoint == null || dataAccessPoint.getDataService() == null || dataAccessPoint.getName() == null) {
+            return Set.of();
+        }
+        return ingestPause.connectorKeysFor(dataAccessPoint.getName());
+    }
+
+    /**
+     * Splits datasets into rounds such that no two datasets in a round share a Kafka projector, so each round can be
+     * probed in parallel. Datasets go into the first round they fit, so when nothing overlaps there is a single round.
+     *
+     * @param targets      Datasets, in order
+     * @param connectorsOf The projector names pausing each dataset would pause
+     * @return Rounds, each in target order
+     */
+    static List<List<String>> groupByDisjointConnectors(List<String> targets,
+                                                        Function<String, Set<String>> connectorsOf) {
+        List<List<String>> rounds = new ArrayList<>();
+        List<Set<String>> roundConnectors = new ArrayList<>();
+        for (String target : targets) {
+            Set<String> connectors = connectorsOf.apply(target);
+            int round = 0;
+            while (round < rounds.size() && !Collections.disjoint(roundConnectors.get(round), connectors)) {
+                round++;
+            }
+            if (round == rounds.size()) {
+                rounds.add(new ArrayList<>());
+                roundConnectors.add(new HashSet<>());
+            }
+            rounds.get(round).add(target);
+            roundConnectors.get(round).addAll(connectors);
+        }
+        return rounds;
+    }
+
+    /**
+     * Checks whether a single dataset could be restored right now, see {@link #probeRestorePreconditions(List,
+     * ObjectNode)}
+     *
+     * <p>
+     * A failure to resume ingest once the probe is done is reported as such, and logged as an error, since ingest into
+     * the dataset may then still be paused.
+     * </p>
+     *
+     * @param datasetName Dataset
+     * @return Why the dataset cannot be restored, or {@code null} if it can
+     */
+    private String probeRestorePreconditions(String datasetName) {
+        DataAccessPoint dataAccessPoint = getDataAccessPoint(datasetName);
+        if (dataAccessPoint == null || dataAccessPoint.getDataService() == null) {
+            return datasetName + " does not exist";
+        }
+        DatasetGraph dsg = dataAccessPoint.getDataService().getDataset();
+        Optional<DatasetMaintenanceRegistry.MaintenanceHandle> claim =
+                DatasetMaintenanceRegistry.begin(dsg, dataAccessPoint.getName(),
+                                                 DatasetMaintenanceRegistry.MaintenanceOperation.RESTORE_CHECK);
+        if (claim.isEmpty()) {
+            return "Another maintenance operation is already in progress.";
+        }
+        try {
+            return probeIngestPause(dataAccessPoint.getName());
+        } finally {
+            DatasetMaintenanceRegistry.end(claim.get());
+        }
+    }
+
+    /**
+     * Pauses Kafka ingest into a dataset, then resumes it straight away, see {@link #probeRestorePreconditions(String)}
+     *
+     * @param datasetName Dataset name, as its data access point has it
+     * @return Why ingest could not be paused (or resumed again), or {@code null} if it could
+     */
+    private String probeIngestPause(String datasetName) {
+        LOG.info("[RESTORE] Probing Kafka ingest pause for {} before taking the rollback point", datasetName);
+        final DatasetIngestPause.Handle probe;
+        try {
+            probe = ingestPause.pause(datasetName, KAFKA_PAUSE_TIMEOUT);
+        } catch (RuntimeException e) {
+            return "Failed to pause Kafka ingest: " + e.getMessage();
+        }
+        String failure = probe.isIngestStopped()
+                         ? null
+                         : "Timed out after " + KAFKA_PAUSE_TIMEOUT + " waiting for Kafka projectors "
+                           + probe.connectorNames() + " to reach a safe pause point; aborting restore";
+        try {
+            probe.close();
+        } catch (RuntimeException e) {
+            LOG.error("[RESTORE] Failed to resume Kafka ingest {} for {} after the pre-restore check; ingest may "
+                      + "still be paused and need resuming by hand", probe.connectorNames(), datasetName, e);
+            return "Failed to resume Kafka ingest after the pre-restore check, ingest for " + probe.connectorNames()
+                   + " may still be paused: " + e.getMessage();
+        }
+        return failure;
+    }
+
+    /**
+     * Summarises the per-dataset failure reasons recorded in a restore response
+     *
+     * @param datasets Datasets to summarise
+     * @param response Restore response
+     * @return Summary, e.g. {@code knowledge: <reason>; ontology: <reason>}
+     */
+    private static String summariseFailures(List<String> datasets, ObjectNode response) {
+        return datasets.stream()
+                       .map(name -> name + ": " + response.path(name).path(REASON).asText("unknown"))
+                       .collect(Collectors.joining("; "));
+    }
+
+    /**
+     * Restores the datasets that passed the pre-restore checks. The others already carry a failed per-dataset entry,
+     * and make the restore as a whole unsuccessful.
+     *
+     * @param restorePath Directory of the backup being restored
+     * @param targets     All datasets the restore was asked to apply
+     * @param ready       Those that passed the pre-restore checks
+     * @param response    Restore response
+     */
+    private void restoreAvailableDatasets(String restorePath, List<String> targets, List<String> ready,
+                                          ObjectNode response) {
+        boolean successSoFar = ready.size() == targets.size();
+        for (String datasetName : ready) {
+            // restore first, so that one dataset failing does not skip the rest
+            successSoFar = restoreDataset(restorePath, datasetName, response) && successSoFar;
+        }
+        response.put(SUCCESS, successSoFar);
+    }
+
     static Duration KAFKA_PAUSE_TIMEOUT = Duration.ofSeconds(30);
+
+    /**
+     * The most datasets a restore probes at the same time before taking its rollback point
+     */
+    static int MAX_PARALLEL_PROBES = 8;
 
     /**
      * How long a restore waits for requests admitted before it started to finish before giving up

@@ -24,7 +24,13 @@ public final class DatasetMaintenanceRegistry {
          */
         RO_COMPACTION("RO Compaction"),
         BACKUP("backup"),
-        RESTORE("restore");
+        RESTORE("restore"),
+        /**
+         * Held briefly by a restore's pre-check while it tests that Kafka ingest can be paused, so no other maintenance
+         * operation can start underneath it. Unlike other operations, it rejects no requests. A compaction started
+         * meanwhile is skipped; a backup can't start anyway while a restore runs.
+         */
+        RESTORE_CHECK("restore check");
 
         private final String displayName;
 
@@ -141,6 +147,7 @@ public final class DatasetMaintenanceRegistry {
             MaintenanceIndicator maintenance = ACTIVE_MAINTENANCE.get(dataset);
             String rejection = gate.switching ? "RO Compaction switching" : null;
             if (rejection == null && maintenance != null
+                    && maintenance.operation() != MaintenanceOperation.RESTORE_CHECK
                     && !(read && maintenance.operation() == MaintenanceOperation.RO_COMPACTION)) {
                 rejection = maintenance.operation().displayName();
             }
