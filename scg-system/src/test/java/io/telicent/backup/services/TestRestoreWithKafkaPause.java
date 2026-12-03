@@ -18,6 +18,7 @@ package io.telicent.backup.services;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.telicent.backup.utils.BackupUtils;
 import io.telicent.core.DatasetMaintenanceRegistry;
+import io.telicent.core.FMod_RequestIDFilter;
 import io.telicent.core.RestoreMarkerStore;
 import io.telicent.jena.abac.ABAC;
 import io.telicent.jena.abac.SysABAC;
@@ -92,6 +93,16 @@ public class TestRestoreWithKafkaPause {
 
     private static final String DATASET_NAME = "restore-test-ds";
     private static final String DAP_NAME = "/" + DATASET_NAME;
+    private static final String SUCCESS = "success";
+    private static final String REASON = "reason";
+    private static final String BACKUP_SUCCESS = "backup-success";
+    private static final String ROLLBACK_POINT_BACKUP_ID = "rollback-point-backup-id";
+    private static final String GOT = "Got: ";
+    private static final String BACKUP_FILE_SUFFIX = "_backup.nq.gz";
+    private static final String PAUSE = "pause";
+    private static final String RESUME = "resume";
+    private static final String RESTORE_SHOULD_SUCCEED = "Restore should succeed: ";
+    private static final String MISSING_DATASET = "missing";
 
     private DataAccessPointRegistry mockRegistry;
     private DatasetGraphABAC dsg;
@@ -127,7 +138,7 @@ public class TestRestoreWithKafkaPause {
         Path labelsDir = datasetDir.resolve("labels");
         Files.createDirectories(tdbDir);
         Files.createDirectories(labelsDir);
-        Files.createFile(tdbDir.resolve(DATASET_NAME + "_backup.nq.gz"));
+        Files.createFile(tdbDir.resolve(DATASET_NAME + BACKUP_FILE_SUFFIX));
     }
 
     @AfterEach
@@ -188,9 +199,9 @@ public class TestRestoreWithKafkaPause {
                         "restoreTDB must not run if the projector did not pause");
             verify(projector, times(1)).requestPause();
             verify(projector, times(1)).requestResume();
-            assertTrue(resultNode.get(DATASET_NAME).get("reason").asText().toLowerCase().contains("pause"),
+            assertTrue(resultNode.get(DATASET_NAME).get(REASON).asText().toLowerCase().contains(PAUSE),
                        "Aborted-restore reason should mention the pause timeout, got: "
-                               + resultNode.get(DATASET_NAME).get("reason"));
+                               + resultNode.get(DATASET_NAME).get(REASON));
         } finally {
             setPauseTimeoutForTest(originalTimeout);
         }
@@ -278,7 +289,7 @@ public class TestRestoreWithKafkaPause {
 
             // Then
             assertTrue(ok, "Restore should succeed once the projector reaches its pause point, reason: "
-                    + resultNode.path(DATASET_NAME).path("reason").asText("<none>"));
+                    + resultNode.path(DATASET_NAME).path(REASON).asText("<none>"));
             assertTrue(DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB) >= 1,
                        "restoreTDB should have been invoked");
             // Resume is asynchronous: FKS.resumeProjectors() only clears the pause flag and notifies,
@@ -312,14 +323,14 @@ public class TestRestoreWithKafkaPause {
             cut.restoreDatasets("1", resultNode);
 
             // Then
-            assertFalse(resultNode.path("success").asBoolean(true));
-            assertFalse(resultNode.path("backup-success").asBoolean(true));
-            assertTrue(resultNode.path("reason").asText().contains("no rollback point was taken"),
-                       "Reason should say no rollback point was taken, got: " + resultNode.path("reason"));
-            assertTrue(resultNode.path(DATASET_NAME).path("reason").asText().startsWith("Pre-restore check: "),
+            assertFalse(resultNode.path(SUCCESS).asBoolean(true));
+            assertFalse(resultNode.path(BACKUP_SUCCESS).asBoolean(true));
+            assertTrue(resultNode.path(REASON).asText().contains("no rollback point was taken"),
+                       "Reason should say no rollback point was taken, got: " + resultNode.path(REASON));
+            assertTrue(resultNode.path(DATASET_NAME).path(REASON).asText().startsWith("Pre-restore check: "),
                        "Per-dataset reason should come from the pre-restore check, got: "
                        + resultNode.path(DATASET_NAME));
-            assertFalse(resultNode.has("rollback-point-backup-id"));
+            assertFalse(resultNode.has(ROLLBACK_POINT_BACKUP_ID));
             assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB),
                          "No rollback point backup may be taken");
             assertEquals(before, backupDirEntries(), "No rollback point backup may be written");
@@ -338,8 +349,8 @@ public class TestRestoreWithKafkaPause {
         List<String> events = Collections.synchronizedList(new ArrayList<>());
         FusekiProjector projector = mock(FusekiProjector.class);
         when(projector.isAtPausePoint()).thenReturn(true);
-        doAnswer(invocation -> events.add("pause")).when(projector).requestPause();
-        doAnswer(invocation -> events.add("resume")).when(projector).requestResume();
+        doAnswer(invocation -> events.add(PAUSE)).when(projector).requestPause();
+        doAnswer(invocation -> events.add(RESUME)).when(projector).requestResume();
         registerDrivers(DAP_NAME, mockDriverFor(projector));
         DatasetBackupService_Test recording = new DatasetBackupService_Test(mockRegistry) {
             @Override
@@ -359,9 +370,9 @@ public class TestRestoreWithKafkaPause {
         recording.restoreDatasets("1", resultNode);
 
         // Then
-        assertTrue(resultNode.path("success").asBoolean(false), "Restore should succeed: " + resultNode);
-        assertTrue(resultNode.has("rollback-point-backup-id"));
-        assertEquals(List.of("pause", "resume", "rollback-backup", "pause", "restore", "resume"), events,
+        assertTrue(resultNode.path(SUCCESS).asBoolean(false), RESTORE_SHOULD_SUCCEED + resultNode);
+        assertTrue(resultNode.has(ROLLBACK_POINT_BACKUP_ID));
+        assertEquals(List.of(PAUSE, RESUME, "rollback-backup", PAUSE, "restore", RESUME), events,
                      "Probe pause must be released before the rollback point, and ingest paused again to restore");
     }
 
@@ -373,7 +384,7 @@ public class TestRestoreWithKafkaPause {
         String otherDapName = "/" + otherName;
         Path otherTdb = baseDir.resolve("1").resolve(otherName).resolve("tdb");
         Files.createDirectories(otherTdb);
-        Files.createFile(otherTdb.resolve(otherName + "_backup.nq.gz"));
+        Files.createFile(otherTdb.resolve(otherName + BACKUP_FILE_SUFFIX));
         DataAccessPoint dap = mockRegistry.get(DAP_NAME);
         DataAccessPoint otherDap = new DataAccessPoint(otherDapName,
                                                        DataService.newBuilder()
@@ -394,18 +405,18 @@ public class TestRestoreWithKafkaPause {
             cut.restoreDatasets("1", resultNode);
 
             // Then
-            assertFalse(resultNode.path("success").asBoolean(true), "One dataset failed, so the restore did");
-            assertTrue(resultNode.has("rollback-point-backup-id"), "Some datasets were ready, so roll back point");
+            assertFalse(resultNode.path(SUCCESS).asBoolean(true), "One dataset failed, so the restore did");
+            assertTrue(resultNode.has(ROLLBACK_POINT_BACKUP_ID), "Some datasets were ready, so roll back point");
             // The rollback point covers only the dataset actually restored
             assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
-            assertTrue(resultNode.path("backup-success").has(DATASET_NAME), "Got: " + resultNode);
-            assertFalse(resultNode.path("backup-success").has(otherName), "Got: " + resultNode);
+            assertTrue(resultNode.path(BACKUP_SUCCESS).has(DATASET_NAME), GOT + resultNode);
+            assertFalse(resultNode.path(BACKUP_SUCCESS).has(otherName), GOT + resultNode);
             // ...which is restored, while the other is reported as failed by the pre-restore check
             assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
-            assertTrue(resultNode.path(DATASET_NAME).path("tdb").path("success").asBoolean(false),
-                       "Got: " + resultNode);
-            assertFalse(resultNode.path(otherName).path("success").asBoolean(true));
-            assertTrue(resultNode.path(otherName).path("reason").asText().startsWith("Pre-restore check: "));
+            assertTrue(resultNode.path(DATASET_NAME).path("tdb").path(SUCCESS).asBoolean(false),
+                       GOT + resultNode);
+            assertFalse(resultNode.path(otherName).path(SUCCESS).asBoolean(true));
+            assertTrue(resultNode.path(otherName).path(REASON).asText().startsWith("Pre-restore check: "));
             verify(stuck, times(1)).requestPause();
             verify(stuck, times(1)).requestResume();
         } finally {
@@ -419,8 +430,8 @@ public class TestRestoreWithKafkaPause {
         cut.restoreDatasets("1", resultNode);
 
         // Then
-        assertTrue(resultNode.path("success").asBoolean(false), "Restore should succeed: " + resultNode);
-        assertTrue(resultNode.has("rollback-point-backup-id"));
+        assertTrue(resultNode.path(SUCCESS).asBoolean(false), RESTORE_SHOULD_SUCCEED + resultNode);
+        assertTrue(resultNode.has(ROLLBACK_POINT_BACKUP_ID));
         assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
         assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
     }
@@ -434,9 +445,9 @@ public class TestRestoreWithKafkaPause {
         cut.restoreDatasets("42", resultNode);
 
         // Then
-        assertFalse(resultNode.path("success").asBoolean(true));
-        assertFalse(resultNode.path("backup-success").asBoolean(true));
-        assertTrue(resultNode.path("reason").asText().contains("no rollback point was taken"));
+        assertFalse(resultNode.path(SUCCESS).asBoolean(true));
+        assertFalse(resultNode.path(BACKUP_SUCCESS).asBoolean(true));
+        assertTrue(resultNode.path(REASON).asText().contains("no rollback point was taken"));
         assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
         assertEquals(before, backupDirEntries());
     }
@@ -466,7 +477,7 @@ public class TestRestoreWithKafkaPause {
         try {
             // When / Then
             assertThrows(Exception.class, () -> encrypted.restoreDatasets("2", resultNode));
-            assertFalse(resultNode.has("rollback-point-backup-id"));
+            assertFalse(resultNode.has(ROLLBACK_POINT_BACKUP_ID));
             assertEquals(before, backupDirEntries(),
                          "No rollback point may be written, nor a (partial) decrypted zip left behind");
         } finally {
@@ -491,12 +502,12 @@ public class TestRestoreWithKafkaPause {
         cut.restoreDatasets("1", resultNode);
 
         // Then
-        assertFalse(resultNode.path("success").asBoolean(true));
-        String reason = resultNode.path(DATASET_NAME).path("reason").asText();
+        assertFalse(resultNode.path(SUCCESS).asBoolean(true));
+        String reason = resultNode.path(DATASET_NAME).path(REASON).asText();
         assertTrue(reason.startsWith("Pre-restore check: Failed to resume Kafka ingest"),
                    "A resume failure must not be reported as a pause failure, got: " + reason);
         assertTrue(reason.contains("resume broke"), "Reason should carry the cause, got: " + reason);
-        assertFalse(resultNode.has("rollback-point-backup-id"));
+        assertFalse(resultNode.has(ROLLBACK_POINT_BACKUP_ID));
         assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
         assertEquals(before, backupDirEntries());
         assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
@@ -574,10 +585,10 @@ public class TestRestoreWithKafkaPause {
 
     @Test
     public void givenUnknownDatasetWithNoConnectors_whenGrouping_thenJoinsFirstRound() {
-        Map<String, Set<String>> connectors = Map.of("a", Set.of("/a"), "missing", Set.of());
+        Map<String, Set<String>> connectors = Map.of("a", Set.of("/a"), MISSING_DATASET, Set.of());
 
-        assertEquals(List.of(List.of("a", "missing")),
-                     DatasetBackupService.groupByDisjointConnectors(List.of("a", "missing"), connectors::get));
+        assertEquals(List.of(List.of("a", MISSING_DATASET)),
+                     DatasetBackupService.groupByDisjointConnectors(List.of("a", MISSING_DATASET), connectors::get));
     }
 
     @Test
@@ -594,7 +605,7 @@ public class TestRestoreWithKafkaPause {
 
         // Then
         assertEquals(2, met.size(), "Both probes should have been pausing at the same time, got: " + met);
-        assertTrue(resultNode.path("success").asBoolean(false), "Restore should succeed: " + resultNode);
+        assertTrue(resultNode.path(SUCCESS).asBoolean(false), RESTORE_SHOULD_SUCCEED + resultNode);
         assertEquals(2, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
     }
 
@@ -605,24 +616,24 @@ public class TestRestoreWithKafkaPause {
         FusekiProjector projector = mock(FusekiProjector.class);
         when(projector.isAtPausePoint()).thenReturn(true);
         doAnswer(invocation -> {
-            seen.add(Thread.currentThread().getName() + "=" + MDC.get("Request-ID"));
+            seen.add(Thread.currentThread().getName() + "=" + MDC.get(FMod_RequestIDFilter.REQUEST_ID));
             return null;
         }).when(projector).requestPause();
         registerDrivers(DAP_NAME, mockDriverFor(projector));
-        MDC.put("Request-ID", "req-123");
+        MDC.put(FMod_RequestIDFilter.REQUEST_ID, "req-123");
 
         try {
             // When
             cut.restoreDatasets("1", resultNode);
         } finally {
-            MDC.remove("Request-ID");
+            MDC.remove(FMod_RequestIDFilter.REQUEST_ID);
         }
 
         // Then
         // the probe's pause ran on a probe thread with the request ID, as did the restore proper's own
-        assertEquals(2, seen.size(), "Got: " + seen);
-        assertTrue(seen.get(0).startsWith("restore-probe-") && seen.get(0).endsWith("=req-123"), "Got: " + seen);
-        assertTrue(seen.get(1).endsWith("=req-123"), "Got: " + seen);
+        assertEquals(2, seen.size(), GOT + seen);
+        assertTrue(seen.get(0).startsWith("restore-probe-") && seen.get(0).endsWith("=req-123"), GOT + seen);
+        assertTrue(seen.get(1).endsWith("=req-123"), GOT + seen);
     }
 
     @Test
@@ -634,7 +645,7 @@ public class TestRestoreWithKafkaPause {
         String nestedName = "nested-ds";
         Path nestedTdb = baseDir.resolve("1").resolve(nestedName).resolve("tdb");
         Files.createDirectories(nestedTdb);
-        Files.createFile(nestedTdb.resolve(nestedName + "_backup.nq.gz"));
+        Files.createFile(nestedTdb.resolve(nestedName + BACKUP_FILE_SUFFIX));
         DataAccessPoint nestedDap = new DataAccessPoint(nestedDapName,
                                                         DataService.newBuilder()
                                                                    .dataset(DatasetGraphFactory.createTxnMem())
@@ -658,10 +669,10 @@ public class TestRestoreWithKafkaPause {
             // Both still pass their probes, one after the other (the nested dataset's backup file is named after its
             // data access point, so is not staged here; only the probes matter to this test)
             for (String name : List.of(DATASET_NAME, nestedName)) {
-                assertFalse(resultNode.path(name).path("reason").asText().startsWith("Pre-restore check"),
+                assertFalse(resultNode.path(name).path(REASON).asText().startsWith("Pre-restore check"),
                             "Probe of " + name + " should pass, got: " + resultNode.path(name));
             }
-            assertTrue(resultNode.has("rollback-point-backup-id"), "Got: " + resultNode);
+            assertTrue(resultNode.has(ROLLBACK_POINT_BACKUP_ID), GOT + resultNode);
         } finally {
             FKRegistry.get().unregister(List.of("nested-topic"), connector);
         }
@@ -677,7 +688,7 @@ public class TestRestoreWithKafkaPause {
         String dapName = "/" + name;
         Path tdb = baseDir.resolve("1").resolve(name).resolve("tdb");
         Files.createDirectories(tdb);
-        Files.createFile(tdb.resolve(name + "_backup.nq.gz"));
+        Files.createFile(tdb.resolve(name + BACKUP_FILE_SUFFIX));
         DataAccessPoint dap = mockRegistry.get(DAP_NAME);
         DataAccessPoint other = new DataAccessPoint(dapName,
                                                     DataService.newBuilder()

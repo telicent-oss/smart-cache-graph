@@ -62,6 +62,13 @@ import static org.mockito.Mockito.reset;
 @SuppressWarnings("rawtypes")
 public class TestBackupData {
 
+    private static final String SUCCESS = "success";
+    private static final String BACKUP_SUCCESS = "backup-success";
+    private static final String ROLLBACK_POINT_BACKUP_ID = "rollback-point-backup-id";
+    private static final String GOT = "Got: ";
+    private static final String MEM = "--mem";
+    private static final String HTTP_STATUS = "http-status";
+    private static final String RESULT = "result";
     private static FusekiServer server;
 
     private FMod_BackupData testModule;
@@ -325,8 +332,8 @@ public class TestBackupData {
 
         Map job = waitForJob((String) submit.get("job-id"));
         assertEquals("SUCCEEDED", job.get("status"));
-        assertEquals(200, job.get("http-status"));
-        Map result = (Map) job.get("result");
+        assertEquals(200, job.get(HTTP_STATUS));
+        Map result = (Map) job.get(RESULT);
         assertEquals("FULL", result.get("backup-type"));
         assertEquals("test", result.get("user"));
         assertEquals("abc", result.get("description"));
@@ -359,7 +366,7 @@ public class TestBackupData {
     @SuppressWarnings("rawtypes")
     public void test_listDatasets() {
         // given
-        server = buildServer("--port=0", "--mem", "/ds");
+        server = buildServer("--port=0", MEM, "/ds");
         // when
         HttpResponse<InputStream> listDatasetsResponse =
                 makeAuthGETCallWithPath(server, "$/backups/datasets/list", "test");
@@ -505,8 +512,8 @@ public class TestBackupData {
         assertEquals("RESTORE_BACKUP", submit.get("operation"));
         Map job = waitForJob((String) submit.get("job-id"));
         assertEquals("SUCCEEDED", job.get("status"));
-        assertEquals(200, job.get("http-status"));
-        Map result = (Map) job.get("result");
+        assertEquals(200, job.get(HTTP_STATUS));
+        Map result = (Map) job.get(RESULT);
         assertEquals("test", result.get("user"));
         assertEquals("FULL", result.get("backup-type"));
         assertTrue(result.containsKey("restorePath"));
@@ -585,17 +592,17 @@ public class TestBackupData {
     @Test
     public void givenMissingBackup_whenRestoreBackup_thenFailsWithoutRollbackPoint() throws IOException {
         // given
-        server = buildServer("--port=0", "--mem", "/ds");
+        server = buildServer("--port=0", MEM, "/ds");
         List<String> before = backupDirectoryEntries();
         // when
         HttpResponse<InputStream> restoreResponse = makeAuthPOSTCallWithPath(server, "$/backups/restore/42", "test");
         // then
         assertEquals(200, restoreResponse.statusCode());
         Map result = convertToMap(restoreResponse);
-        assertEquals(false, result.get("success"), () -> "Got: " + result);
-        assertEquals(false, result.get("backup-success"), () -> "Got: " + result);
-        assertTrue(result.get("reason").toString().contains("no rollback point was taken"), () -> "Got: " + result);
-        assertFalse(result.containsKey("rollback-point-backup-id"));
+        assertEquals(false, result.get(SUCCESS), () -> GOT + result);
+        assertEquals(false, result.get(BACKUP_SUCCESS), () -> GOT + result);
+        assertTrue(result.get("reason").toString().contains("no rollback point was taken"), () -> GOT + result);
+        assertFalse(result.containsKey(ROLLBACK_POINT_BACKUP_ID));
         assertEquals(before, backupDirectoryEntries(), "No rollback point backup may be written");
         assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
     }
@@ -604,7 +611,7 @@ public class TestBackupData {
     public void givenMissingBackup_whenRestoreBackupAsync_thenJobResultReportsFailureWithoutRollbackPoint()
             throws IOException {
         // given
-        server = buildServer("--port=0", "--mem", "/ds");
+        server = buildServer("--port=0", MEM, "/ds");
         List<String> before = backupDirectoryEntries();
         // when
         HttpResponse<InputStream> submitResponse =
@@ -615,12 +622,12 @@ public class TestBackupData {
         // This pins down CURRENT behaviour: a restore that could not start still returns HTTP 200, so its job
         // is reported as SUCCEEDED and only the result says it failed. If that becomes a non-2xx status this test will need to be updated.
         assertEquals("SUCCEEDED", job.get("status"));
-        assertEquals(200, job.get("http-status"));
-        Map result = (Map) job.get("result");
-        assertEquals(false, result.get("success"), () -> "Got: " + result);
-        assertEquals(false, result.get("backup-success"), () -> "Got: " + result);
-        assertTrue(result.get("reason").toString().contains("no rollback point was taken"), () -> "Got: " + result);
-        assertFalse(result.containsKey("rollback-point-backup-id"));
+        assertEquals(200, job.get(HTTP_STATUS));
+        Map result = (Map) job.get(RESULT);
+        assertEquals(false, result.get(SUCCESS), () -> GOT + result);
+        assertEquals(false, result.get(BACKUP_SUCCESS), () -> GOT + result);
+        assertTrue(result.get("reason").toString().contains("no rollback point was taken"), () -> GOT + result);
+        assertFalse(result.containsKey(ROLLBACK_POINT_BACKUP_ID));
         assertEquals(before, backupDirectoryEntries(), "No rollback point backup may be written");
     }
 
@@ -632,21 +639,21 @@ public class TestBackupData {
         Path tdb = backupDirectory.resolve("1").resolve("ds").resolve("tdb");
         Files.createDirectories(tdb);
         Files.createFile(tdb.resolve("ds_backup.nq.gz"));
-        server = buildServer("--port=0", "--mem", "/ds");
+        server = buildServer("--port=0", MEM, "/ds");
         // when
         HttpResponse<InputStream> restoreResponse = makeAuthPOSTCallWithPath(server, "$/backups/restore/1", "test");
         // then
         assertEquals(200, restoreResponse.statusCode());
         Map result = convertToMap(restoreResponse);
-        assertEquals(true, result.get("success"), () -> "Got: " + result);
-        assertTrue(result.containsKey("rollback-point-backup-id"), () -> "Got: " + result);
-        assertTrue(((Map) result.get("backup-success")).containsKey("ds"), () -> "Got: " + result);
+        assertEquals(true, result.get(SUCCESS), () -> GOT + result);
+        assertTrue(result.containsKey(ROLLBACK_POINT_BACKUP_ID), () -> GOT + result);
+        assertTrue(((Map) result.get(BACKUP_SUCCESS)).containsKey("ds"), () -> GOT + result);
         Map dataset = (Map) result.get("ds");
-        assertEquals(true, ((Map) dataset.get("tdb")).get("success"), () -> "Got: " + result);
+        assertEquals(true, ((Map) dataset.get("tdb")).get(SUCCESS), () -> GOT + result);
         // The rollback point covers the one dataset, and is taken before that dataset is restored
         assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
         assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
-        String rollbackId = result.get("rollback-point-backup-id").toString();
+        String rollbackId = result.get(ROLLBACK_POINT_BACKUP_ID).toString();
         assertTrue(Files.exists(backupDirectory.resolve(rollbackId + ".zip"))
                    || Files.isDirectory(backupDirectory.resolve(rollbackId)),
                    "Rollback point backup " + rollbackId + " should have been written");

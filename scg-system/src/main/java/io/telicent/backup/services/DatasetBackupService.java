@@ -65,7 +65,6 @@ import java.time.Duration;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -117,6 +116,10 @@ public class DatasetBackupService {
     private static final String START_TIME = "start-time";
     private static final String END_TIME = "end-time";
     private static final String VALIDATION_PATH_UNSUITABLE = "Validation path unsuitable: ";
+    // Failure reasons shared by backup, the pre-restore checks and restore
+    private static final String RESTORE_PATH_UNSUITABLE = "Restore path unsuitable: ";
+    private static final String DOES_NOT_EXIST = " does not exist";
+    private static final String MAINTENANCE_IN_PROGRESS = "Another maintenance operation is already in progress.";
 
     private final ReentrantLock lock;
 
@@ -378,7 +381,7 @@ public class DatasetBackupService {
                 ObjectNode datasetJSON = OBJECT_MAPPER.createObjectNode();
                 datasetJSON.put(DATASET_NAME, sanitizedDataAccessPointName);
                 if (dataAccessPoint.getDataService() == null) {
-                    datasetJSON.put(REASON, sanitizedDataAccessPointName + " does not exist");
+                    datasetJSON.put(REASON, sanitizedDataAccessPointName + DOES_NOT_EXIST);
                     datasetJSON.put(SUCCESS, false);
                     datasetNodes.add(datasetJSON);
                     continue;
@@ -390,7 +393,7 @@ public class DatasetBackupService {
                 if (maintenance.isEmpty()) {
                     LOG.warn("[BACKUP] Skipping dataset {} - another maintenance operation is already in progress",
                              sanitizedDataAccessPointName);
-                    datasetJSON.put(REASON, "Another maintenance operation is already in progress.");
+                    datasetJSON.put(REASON, MAINTENANCE_IN_PROGRESS);
                     datasetJSON.put(SUCCESS, false);
                 } else {
                     LOG.info("[BACKUP] Backing up dataset {} (backup-id {}) to {}",
@@ -569,7 +572,7 @@ public class DatasetBackupService {
         // the restore fails here without having taken a rollback point
         if (!checkPathExistsAndIsDir(restorePath) && !checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX)
                 && !checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX)) {
-            response.put(REASON, "Restore path unsuitable: " + restorePath + "; no rollback point was taken");
+            response.put(REASON, RESTORE_PATH_UNSUITABLE + restorePath + "; no rollback point was taken");
             response.put(SUCCESS, false);
             response.put(BACKUP_SUCCESS, false);
             return;
@@ -657,13 +660,13 @@ public class DatasetBackupService {
      */
     private List<String> resolveRestoreTargets(String restorePath, String specificDataset, ObjectNode response) {
         if (!checkPathExistsAndIsDir(restorePath)) {
-            response.put(REASON, "Restore path unsuitable: " + restorePath);
+            response.put(REASON, RESTORE_PATH_UNSUITABLE + restorePath);
             response.put(SUCCESS, false);
             return List.of();
         }
         List<String> datasets = getSubdirectoryNames(restorePath);
         if (datasets.isEmpty()) {
-            response.put(REASON, "Restore path unsuitable: " + restorePath);
+            response.put(REASON, RESTORE_PATH_UNSUITABLE + restorePath);
             response.put(SUCCESS, false);
             return List.of();
         }
@@ -743,7 +746,7 @@ public class DatasetBackupService {
         Map<String, String> failures = new HashMap<>();
         AtomicInteger threads = new AtomicInteger();
         ExecutorService executor =
-                Executors.newFixedThreadPool(Math.max(1, Math.min(targets.size(), MAX_PARALLEL_PROBES)), r -> {
+                Executors.newFixedThreadPool(Math.clamp(targets.size(), 1, MAX_PARALLEL_PROBES), r -> {
                     Thread t = new Thread(r, "restore-probe-" + threads.incrementAndGet());
                     t.setDaemon(true);
                     return t;
@@ -864,14 +867,14 @@ public class DatasetBackupService {
     private String probeRestorePreconditions(String datasetName) {
         DataAccessPoint dataAccessPoint = getDataAccessPoint(datasetName);
         if (dataAccessPoint == null || dataAccessPoint.getDataService() == null) {
-            return datasetName + " does not exist";
+            return datasetName + DOES_NOT_EXIST;
         }
         DatasetGraph dsg = dataAccessPoint.getDataService().getDataset();
         Optional<DatasetMaintenanceRegistry.MaintenanceHandle> claim =
                 DatasetMaintenanceRegistry.begin(dsg, dataAccessPoint.getName(),
                                                  DatasetMaintenanceRegistry.MaintenanceOperation.RESTORE_CHECK);
         if (claim.isEmpty()) {
-            return "Another maintenance operation is already in progress.";
+            return MAINTENANCE_IN_PROGRESS;
         }
         try {
             return probeIngestPause(dataAccessPoint.getName());
@@ -896,8 +899,7 @@ public class DatasetBackupService {
         }
         String failure = probe.isIngestStopped()
                          ? null
-                         : "Timed out after " + KAFKA_PAUSE_TIMEOUT + " waiting for Kafka projectors "
-                           + probe.connectorNames() + " to reach a safe pause point; aborting restore";
+                         : kafkaPauseTimedOut(probe.connectorNames());
         try {
             probe.close();
         } catch (RuntimeException e) {
@@ -944,6 +946,17 @@ public class DatasetBackupService {
     static Duration KAFKA_PAUSE_TIMEOUT = Duration.ofSeconds(30);
 
     /**
+     * Why a restore gave up waiting for Kafka ingest to pause, for both the pre-restore check and the restore proper
+     *
+     * @param connectorNames Projectors that did not all reach a safe pause point
+     * @return Failure reason
+     */
+    private static String kafkaPauseTimedOut(List<String> connectorNames) {
+        return "Timed out after " + KAFKA_PAUSE_TIMEOUT + " waiting for Kafka projectors " + connectorNames
+               + " to reach a safe pause point; aborting restore";
+    }
+
+    /**
      * The most datasets a restore probes at the same time before taking its rollback point
      */
     static int MAX_PARALLEL_PROBES = 8;
@@ -972,7 +985,7 @@ public class DatasetBackupService {
         DataAccessPoint dataAccessPoint = getDataAccessPoint(datasetName);
         if (dataAccessPoint == null || dataAccessPoint.getDataService() == null) {
             LOG.error("[RESTORE] Cannot restore dataset {} - it does not exist", datasetName);
-            response.put(REASON, datasetName + " does not exist");
+            response.put(REASON, datasetName + DOES_NOT_EXIST);
             response.put(SUCCESS, false);
             return false;
         }
@@ -983,7 +996,7 @@ public class DatasetBackupService {
         if (maintenance.isEmpty()) {
             LOG.warn("[RESTORE] Skipping dataset {} - another maintenance operation is already in progress",
                      datasetName);
-            response.put(REASON, "Another maintenance operation is already in progress.");
+            response.put(REASON, MAINTENANCE_IN_PROGRESS);
             response.put(SUCCESS, false);
             return false;
         }
@@ -998,9 +1011,7 @@ public class DatasetBackupService {
             LOG.info("[RESTORE] Pausing Kafka ingest for {} before restore", dataAccessPoint.getName());
             ingest = ingestPause.pause(dataAccessPoint.getName(), KAFKA_PAUSE_TIMEOUT);
             if (!ingest.isIngestStopped()) {
-                response.put(REASON, "Timed out after " + KAFKA_PAUSE_TIMEOUT
-                                        + " waiting for Kafka projectors " + ingest.connectorNames()
-                                        + " to reach a safe pause point; aborting restore");
+                response.put(REASON, kafkaPauseTimedOut(ingest.connectorNames()));
                 response.put(SUCCESS, false);
                 return false;
             }
