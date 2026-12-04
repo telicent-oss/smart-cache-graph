@@ -55,6 +55,39 @@
 
     <build>
         <plugins>
+            <plugin>
+                <!-- The native runtime must not ship Fuseki's server or Jetty, even transitively -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <version>${plugin.enforcer}</version>
+                <executions>
+                    <execution>
+                        <id>no-fuseki-server-or-jetty</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <bannedDependencies>
+                                    <excludes>
+                                        <exclude>org.apache.jena:jena-fuseki-main:*:*:compile</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-main:*:*:runtime</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-core:*:*:compile</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-core:*:*:runtime</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-server:*:*:compile</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-server:*:*:runtime</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-access:*:*:compile</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-access:*:*:runtime</exclude>
+                                        <exclude>org.eclipse.jetty*:*:*:*:compile</exclude>
+                                        <exclude>org.eclipse.jetty*:*:*:*:runtime</exclude>
+                                    </excludes>
+                                    <message>Fuseki server and Jetty artifacts must not be on the production classpath of the native Graph runtime</message>
+                                </bannedDependencies>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <!--
                 Copy the necessary dependencies into target/dependency and target/agent (if OTel Agent is enabled)
                 The Dockerfile will copy from these locations to build the Docker image

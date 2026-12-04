@@ -8,10 +8,9 @@ USER root
 ARG PROJECT_VERSION
 ARG FUSEKI_DIR="/fuseki"
 
-# Define environment variables for Java, Fuseki, and logging
+# Define environment variables for Java, Graph storage and logging
 ENV JAVA_OPTIONS="-Xmx2048m -Xms2048m" \
     MALLOC_ARENA_MAX="2" \
-    FUSEKI_JAR="default-fuseki.jar" \
     FUSEKI_DIR="${FUSEKI_DIR}" \
     ROCKSDB_MUSL_LIBC="false" \
     LOG_CONFIG_FILE="${FUSEKI_DIR}/logback.xml"
@@ -34,7 +33,7 @@ RUN chmod +x entrypoint.sh
 # Use a non-root user
 USER user
 
-# Expose the Fuseki service port
+# Expose the SC Graph service port
 EXPOSE 3030
 
 # Run using dumb-init for proper signal forwarding and process reaping

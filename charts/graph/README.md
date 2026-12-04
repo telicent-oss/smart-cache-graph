@@ -111,7 +111,6 @@ Contains Java configuration parameters to be used by the *Graph* application
 | ---------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `java.jvmOptions`            | JVM options for the application                                                                           | `-XX:InitialRAMPercentage=20 -XX:MaxRAMPercentage=40 -XX:MinHeapFreeRatio=20 -XX:MaxHeapFreeRatio=40 -XX:-ShrinkHeapInSteps -XX:InitialCodeCacheSize=8m -XX:ReservedCodeCacheSize=64m -XX:MetaspaceSize=32m -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=100m` |
 | `java.mallocArenaMax`        | glibc malloc arena cap used to limit native memory fragmentation/retention                                | `2`                                                                                                                                                                                                                                                                 |
-| `java.jettyOutputBufferSize` | Jetty response output buffer size in bytes (JETTY_OUTPUT_BUFFER_SIZE); empty keeps Fuseki's 5 MiB default | `65536`                                                                                                                                                                                                                                                             |
 
 ### Application Parameters - Graph
 
@@ -351,3 +350,10 @@ The `Unit Tests for Helm Chart` workflow runs `helm unittest` against the chart 
 ## License
 
 Copyright &copy; 2026 Telicent Limited
+
+### Native Graph server
+
+The default server uses Smart Caches Core HTTP with Jena storage/query execution. Existing configuration vocabulary,
+service port and `/fuseki` volumes remain compatible. `java.jettyOutputBufferSize` has been removed with
+Jetty: an existing override is still accepted but ignored, and `JETTY_OUTPUT_BUFFER_SIZE` is no longer set. See the [migration notes](../../docs/fuseki-server-migration.md)
+for the companion repository build requirements and validation scope.

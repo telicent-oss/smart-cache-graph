@@ -4,7 +4,7 @@ set -euo pipefail
 # Run the latest Smart Cache Graph image from Docker Hub.
 # Usage:
 #   ./latest-docker-run.sh                 # uses defaults; starts in-memory dataset at /ds
-#   ./latest-docker-run.sh -- --mem /ds    # explicitly pass Fuseki args after --
+#   ./latest-docker-run.sh -- --mem /ds    # explicitly pass Graph server args after --
 #   SCG_IMAGE=telicent/smart-cache-graph:1.2.3 ./latest-docker-run.sh  # override image tag
 #   SCG_PORT=4040 ./latest-docker-run.sh   # change host port
 

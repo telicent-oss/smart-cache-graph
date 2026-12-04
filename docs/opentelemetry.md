@@ -297,12 +297,13 @@ The **JVM Memory, GC & Storage** row shows:
 
 - **Full GCs (last hour)** and **GC Events per Minute**: stop-the-world full collections appear as
   `G1 Old Generation` / `end of major GC`. A steady stream of them usually means direct memory is reaching
-  `-XX:MaxDirectMemorySize` and the JDK is calling `System.gc()`. Check that `JETTY_OUTPUT_BUFFER_SIZE` is set (see
+  `-XX:MaxDirectMemorySize` and the JDK is calling `System.gc()`. On Fuseki-based Graph, check that
+  `JETTY_OUTPUT_BUFFER_SIZE` is set; the native runtime uses about a tenth of the 100 MB cap (see
   [memory-improvements-june-2026.md](memory-improvements-june-2026.md#direct-memory-and-the-jetty-output-buffer)).
 - **Time Paused in GC**: the share of time spent in GC pauses. Queries and Kafka ingest are stopped for the duration
   of every stop-the-world pause.
 - **Direct Buffer Memory**: direct `ByteBuffer` memory and buffer count. A saw-tooth that climbs to
-  `MaxDirectMemorySize` and drops at each full GC is the signature of unpooled response buffers.
+  `MaxDirectMemorySize` and drops at each full GC is the signature of unpooled response buffers (Fuseki-based Graph).
 - **Heap Used vs Live Set**: heap in use, heap remaining after the last GC and the maximum heap.
 - **TDB2 Disk Usage and Growth**: the on-disk size of each TDB2 dataset and its hourly growth. TDB2 is copy-on-write,
   so it grows until compacted.

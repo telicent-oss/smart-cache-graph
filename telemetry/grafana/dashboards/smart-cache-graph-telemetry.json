@@ -612,7 +612,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Stop-the-world full collections (G1 Old Generation) in the last hour. A steady stream usually means direct memory is hitting -XX:MaxDirectMemorySize and the JDK is calling System.gc(); check JETTY_OUTPUT_BUFFER_SIZE is set (see docs/memory-improvements-june-2026.md).",
+      "description": "Stop-the-world full collections (G1 Old Generation) in the last hour. A steady stream usually means direct memory is hitting -XX:MaxDirectMemorySize and the JDK is calling System.gc(); on Fuseki-based Graph check JETTY_OUTPUT_BUFFER_SIZE is set; the native runtime uses about a tenth of a 100 MB cap (see docs/memory-improvements-june-2026.md).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -748,7 +748,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Direct (off-heap) ByteBuffer memory in use. Needs OTEL_INSTRUMENTATION_RUNTIME_TELEMETRY_EMIT_EXPERIMENTAL_TELEMETRY=true. With JETTY_OUTPUT_BUFFER_SIZE set this should sit at tens of MB; values near MaxDirectMemorySize mean System.gc() pressure.",
+      "description": "Direct (off-heap) ByteBuffer memory in use. Needs OTEL_INSTRUMENTATION_RUNTIME_TELEMETRY_EMIT_EXPERIMENTAL_TELEMETRY=true. This should sit at tens of MB (the native runtime peaked at about 10 MB under load; Fuseki-based Graph needs JETTY_OUTPUT_BUFFER_SIZE set); values near MaxDirectMemorySize mean System.gc() pressure.",
       "fieldConfig": {
         "defaults": {
           "color": {
