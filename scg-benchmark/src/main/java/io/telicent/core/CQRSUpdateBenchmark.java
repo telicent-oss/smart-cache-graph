@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
 import io.telicent.jena.abac.AttributeValueSet;
@@ -10,15 +26,15 @@ import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.DataService;
-import org.apache.jena.fuseki.servlets.ActionService;
-import org.apache.jena.fuseki.servlets.HttpAction;
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphService;
+import io.telicent.core.runtime.GraphHandler;
+import io.telicent.core.runtime.GraphRequest;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringSerializer;
-import org.eclipse.jetty.ee11.servlet.ServletContextHandler;
+
 import org.openjdk.jmh.annotations.*;
 import org.openjdk.jmh.infra.Blackhole;
 import org.slf4j.Logger;
@@ -47,15 +63,14 @@ public class CQRSUpdateBenchmark {
             "PREFIX ex: <http://example.org/> INSERT DATA { ex:s ex:p \"v\" }";
 
     private DatasetGraphABAC datasetGraph;
-    private DataService dataService;
-    private HttpAction httpAction;
-    private ActionService updateService;
+    private GraphService dataService;
+    private GraphRequest httpAction;
+    private GraphHandler updateService;
     private MockProducer<String, byte[]> producer;
 
-    private static final HttpServletRequest MOCK_REQUEST = mock(HttpServletRequest.class);
+    private static final HttpServletRequest MOCK_REQUEST = mock(io.telicent.servlet.auth.jwt.servlet5.AuthenticatedHttpServletRequest.class);
     private static final HttpServletResponse MOCK_RESPONSE = mock(HttpServletResponse.class);
-    private static final ServletContextHandler SERVLET_CONTEXT_HANDLER = new ServletContextHandler();
-    private static final ServletContext SERVLET_CONTEXT = SERVLET_CONTEXT_HANDLER.getServletContext();
+    private static final ServletContext SERVLET_CONTEXT = mock(ServletContext.class);
 
     @Setup(Level.Trial)
     public void setup() throws IOException {
@@ -73,7 +88,7 @@ public class CQRSUpdateBenchmark {
     }
 
     @Benchmark
-    public void benchmarkCqrsUpdate(Blackhole bh) {
+    public void benchmarkCqrsUpdate(Blackhole bh) throws IOException {
         updateService.execute(httpAction);
         bh.consume(datasetGraph.size());
         bh.consume(producer.history().size());
@@ -85,18 +100,19 @@ public class CQRSUpdateBenchmark {
 
         datasetGraph = new DatasetGraphABAC(
                 DatasetGraphFactory.createTxnMem(),
-                "attribute",
+                null,
                 createLabelsStoreMem(),
                 Label.fromText("test"),
                 store
         );
-        dataService = DataService.newBuilder(datasetGraph).build();
-        dataService.goActive();
+        dataService = GraphService.newBuilder(datasetGraph).build();
     }
 
     private void configureMocks() throws IOException {
         when(MOCK_REQUEST.getMethod()).thenReturn("POST");
-        when(MOCK_REQUEST.getContentType()).thenReturn("application/sparql-update");
+        when(MOCK_REQUEST.getContentType()).thenReturn("application/x-www-form-urlencoded");
+        when(MOCK_REQUEST.getParameterValues("update")).thenReturn(new String[]{SPARQL_UPDATE});
+        when(MOCK_REQUEST.getRemoteUser()).thenReturn("user");
         when(MOCK_REQUEST.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8.name());
         when(MOCK_REQUEST.getServletContext()).thenReturn(SERVLET_CONTEXT);
 
@@ -139,19 +155,19 @@ public class CQRSUpdateBenchmark {
         when(MOCK_RESPONSE.getOutputStream()).thenReturn(outputStream);
     }
 
-    private HttpAction createHttpAction() {
-        return new HttpAction(
+    private GraphRequest createHttpAction() {
+        return new GraphRequest(
                 1L,
                 LOG,
-                org.apache.jena.fuseki.system.ActionCategory.ACTION,
+
                 MOCK_REQUEST,
                 MOCK_RESPONSE
         );
     }
 
     private void configureHttpActionWithDataService() {
-        DataAccessPoint dap = new DataAccessPoint("CQRSBenchmark", dataService);
-        httpAction.setRequest(dap, dataService);
+        GraphDatasetHandle dap = new GraphDatasetHandle("CQRSBenchmark", dataService);
+        httpAction.dataset(dap);
     }
 
     private void closeResources() {
@@ -159,7 +175,7 @@ public class CQRSUpdateBenchmark {
             datasetGraph.close();
         }
         if (dataService != null) {
-            dataService.shutdown();
+            // Dataset lifecycle is owned by closeResources().
         }
     }
 }
