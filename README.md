@@ -149,6 +149,24 @@ applied to the dataset as authored, and the `Distribution-ID` header is ignored.
 
 This is the prerequisite for distribution lifecycle filtering described below.
 
+### `SECURITY_LABEL_HEADER`
+
+Names the Kafka event header that each event's security label is read from, when a data security plugin is installed.
+It must be one of:
+
+- `Security-Label` (the default): RDF-ABAC labels, as used by the RDF-ABAC plugin.
+- `Policy-Information`: EDH or IDH labels as JSON, for a data security plugin that reads those.
+
+The value is matched ignoring case. Any other value stops the server starting, since reading labels from the wrong
+header would leave every event without its intended label.
+
+Producers may send both headers side by side; only the configured one is read. An event without the configured header
+is treated as having no label, exactly as an event without a `Security-Label` header is today. The other header is never
+used as a fallback, because the two hold labels in different formats.
+
+The CQRS update endpoint copies both headers, when present, from the HTTP request onto the Kafka event it writes, so an
+update is labelled the same way whichever header is configured.
+
 ### `DISTRIBUTION_LIFECYCLE_ENABLED`
 
 When set to `true` (and [`ROUTE_TO_NAMED_GRAPHS`](#route_to_named_graphs) is also `true`) the distribution lifecycle
