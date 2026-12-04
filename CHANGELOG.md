@@ -1,5 +1,14 @@
 # Smart Cache Graph
 
+## 1.2.10
+
+- Kafka ingest can read each event's security label from the `Policy-Information` header (EDH or IDH labels as JSON)
+  instead of `Security-Label` (RDF-ABAC), for data security plugins that use those labels. Set
+  `SECURITY_LABEL_HEADER=Policy-Information` to do so. The default is unchanged: `Security-Label`, so existing RDF-ABAC
+  deployments need no change. See `README.md`.
+- The CQRS update endpoint now copies a request's `Policy-Information` header onto the Kafka event it writes, alongside
+  `Security-Label` as before.
+
 ## 1.2.9
 - Performance improvements by updating RDF ABAC to v4.2.5
   - Removed bloom filter from RocksDB for increased label store performance over 4M entries.  

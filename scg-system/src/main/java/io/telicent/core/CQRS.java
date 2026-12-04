@@ -104,6 +104,7 @@ public class CQRS {
                                      Consumer<HttpAction> onAbort) {
         // Base dataset is only ever read.
         String hSecurityLabel = action.getRequestHeader(TelicentHeaders.SECURITY_LABEL);
+        String hPolicyInformation = action.getRequestHeader(TelicentHeaders.POLICY_INFORMATION_HEADER);
         String hDistributionId = action.getRequestHeader(TelicentHeaders.DISTRIBUTION_ID);
 
         BufferingDatasetGraph dsgBuffering = new BufferingDatasetGraph(dsgBase);
@@ -135,7 +136,7 @@ public class CQRS {
         // Record the details of the setup.
         UpdateCQRS updateCtl =
                 new UpdateCQRS(topic, dsgBase, bout, tok, changesWriter, changes, dsgBuffering, dsgOperation,
-                               hSecurityLabel, hDistributionId, producer);
+                               hSecurityLabel, hPolicyInformation, hDistributionId, producer);
         // XXX RemoveMe and pass UpdateCQRS to on*
         // Add to the action context so it is carried through the update.
         action.getContext().set(symbol, updateCtl);
@@ -154,7 +155,8 @@ public class CQRS {
                              RDFChangesWriterText changesWriter, RDFChanges changes,
                              BufferingDatasetGraph datasetBuffering, DatasetGraph dataset,
                              // Operate on this DatasetGraph
-                             String securityLabelHeader, String distributionIdHeader,
+                             String securityLabelHeader, String policyInformationHeader,
+                             String distributionIdHeader,
                              Producer<String, byte[]> producer) {
     }
 
@@ -199,6 +201,11 @@ public class CQRS {
                 Header headerSecurityLabel =
                         kafkaHeader(TelicentHeaders.SECURITY_LABEL, changesCtl.securityLabelHeader);
                 sendHeaders.add(headerSecurityLabel);
+            }
+            if (changesCtl.policyInformationHeader != null) {
+                Header headerPolicyInformation =
+                        kafkaHeader(TelicentHeaders.POLICY_INFORMATION_HEADER, changesCtl.policyInformationHeader);
+                sendHeaders.add(headerPolicyInformation);
             }
             if (changesCtl.distributionIdHeader != null) {
                 Header headerDistributionId =

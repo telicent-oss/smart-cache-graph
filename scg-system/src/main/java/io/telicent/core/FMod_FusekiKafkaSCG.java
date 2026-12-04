@@ -176,6 +176,8 @@ public class FMod_FusekiKafkaSCG extends FMod_FusekiKafka {
     @Override
     protected Function<DatasetGraph, Sink<Event<Bytes, RdfPayload>>> getSinkBuilder() {
         final boolean routeToNamedGraphs = Configurator.get(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, Boolean::parseBoolean, false);
+        final String securityLabelHeader = SmartCacheGraphSink.configuredSecurityLabelHeader();
+        LOG.info("Kafka events have their security labels read from the {} header", securityLabelHeader);
         final String lifecycleStateFileName = Configurator.get(DISTRIBUTION_LIFECYCLE_STATE_FILE);
         final DistributionLifecycleStateStore stateStore;
         if (!routeToNamedGraphs) {
@@ -192,7 +194,7 @@ public class FMod_FusekiKafkaSCG extends FMod_FusekiKafka {
             final DataSecurityPlugin dataSecurityPlugin = DataSecurityPluginLoader.load();
             final Optional<DatasetGraphLabelled> labelled = dataSecurityPlugin.prepareLabelledDataset(dsg);
             Sink<Event<Bytes, RdfPayload>> sink = labelled.isPresent()
-                    ? new SmartCacheGraphSink(labelled.get(), routeToNamedGraphs)
+                    ? new SmartCacheGraphSink(labelled.get(), routeToNamedGraphs, securityLabelHeader)
                     : FusekiSink.builder().dataset(dsg).build();
             if (stateStore == null) {
                 return sink;
