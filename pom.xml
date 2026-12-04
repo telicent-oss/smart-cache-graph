@@ -114,12 +114,12 @@
 
     <!-- Dependency versions -->
     <!-- Internal dependencies -->
-    <dependency.rdf-abac>4.2.6-SNAPSHOT</dependency.rdf-abac>
+    <dependency.rdf-abac>4.2.6-SNAPSHOT</dependency.rdf-abac> <!-- replace with correct version -->
     <dependency.fuseki-kafka>3.4.4</dependency.fuseki-kafka>
     <dependency.jena>6.3.0</dependency.jena>
     <dependency.graphql>0.12.4</dependency.graphql>
     <dependency.jwt-servlet-auth>5.0.0</dependency.jwt-servlet-auth>
-    <dependency.smart-caches-core>1.12.2-SNAPSHOT</dependency.smart-caches-core>
+    <dependency.smart-caches-core>1.12.2-SNAPSHOT</dependency.smart-caches-core> <!-- replace with correct version -->
 
     <!-- External dependencies -->
     <dependency.awaitility>4.4.0</dependency.awaitility>
