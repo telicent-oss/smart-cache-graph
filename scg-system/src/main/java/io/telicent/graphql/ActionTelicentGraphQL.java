@@ -16,71 +16,63 @@
 
 package io.telicent.graphql;
 
+import io.telicent.core.runtime.*;
 import io.telicent.jena.graphql.execution.GraphQLOverDatasetExecutor;
-import io.telicent.jena.graphql.fuseki.ActionGraphQL;
-import io.telicent.jena.graphql.schemas.telicent.graph.TelicentGraphSchema;
+import io.telicent.jena.graphql.server.model.GraphQLOverHttp;
 import io.telicent.jena.graphql.server.model.GraphQLRequest;
+import io.telicent.jena.graphql.schemas.telicent.graph.TelicentGraphSchema;
 import io.telicent.servlet.auth.jwt.JwtServletConstants;
-import io.telicent.smart.cache.security.data.DataAccessAuthorizer;
-import io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin;
-import org.apache.jena.fuseki.servlets.HttpAction;
-import org.apache.jena.sparql.core.DatasetGraph;
-import org.apache.jena.sparql.core.DatasetGraphFactory;
-
-import java.util.Optional;
-
-import static io.telicent.utils.ServletUtils.requestContextFrom;
+import io.telicent.smart.cache.security.data.plugins.DataSecurityPluginLoader;
+import io.telicent.utils.ServletUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.jena.query.ReadWrite;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 
 /**
- * A Fuseki action that evaluates GraphQL Requests that use the Telicent Graph schema
+ * Keeps identity, authorised view and transaction alive through GraphQL result serialization.
+ * <p>
+ * Request validation, parsing, status selection and the response content type follow graphql-jena's Fuseki
+ * {@code ActionGraphQL}, so clients see the same responses as from Fuseki-based Graph: {@code
+ * application/graphql-response+json}, 400 when a result has errors and no data, and 400 with a plain-text message for
+ * a request that can't be parsed.
+ * </p>
  */
-public class ActionTelicentGraphQL extends ActionGraphQL {
-    private final DataSecurityPlugin dataSecurityPlugin;
-
-    public ActionTelicentGraphQL(GraphQLOverDatasetExecutor executor, DataSecurityPlugin dataSecurityPlugin) {
-        super(executor);
-        this.dataSecurityPlugin = dataSecurityPlugin;
+public final class ActionTelicentGraphQL implements GraphHandler {
+    private final GraphQLOverDatasetExecutor executor;
+    public ActionTelicentGraphQL(GraphQLOverDatasetExecutor executor) { this.executor=executor; }
+    @Override public void execute(GraphRequest action) throws java.io.IOException {
+        var http=action.getRequest();
+        String method=http.getMethod();
+        if(method.equals("GET")) {
+            if(StringUtils.isBlank(http.getParameter(GraphQLOverHttp.PARAMETER_QUERY)))
+                throw new GraphHttpException(400,"GET requests to GraphQL endpoints MUST have a non-empty query parameter");
+        } else if(method.equals("POST")) {
+            // As Fuseki: a missing Content-Type is treated as JSON, anything other than application/json is rejected
+            String type=http.getContentType();
+            if(StringUtils.isNotBlank(type) && !type.startsWith("application/json"))
+                throw new GraphHttpException(400,"POST requests to GraphQL endpoints MUST use Content-Type: application/json");
+        } else throw new GraphHttpException(405,"HTTP method not allowed: "+method);
+        // Read the body outside the try, so the 413 for an oversized body isn't turned into a 400
+        byte[] body=method.equals("POST") ? GraphProtocolServlet.body(http).getBytes(StandardCharsets.UTF_8) : new byte[0];
+        GraphQLRequest request;
+        try {
+            request=GraphQLOverHttp.parseRequest(http,method,(r,name)->r.getParameter(name),r->new ByteArrayInputStream(body));
+        } catch(RuntimeException e) { throw new GraphHttpException(400,e.getMessage()); }
+        // Fuseki answers a JSON body without a query member with 500 "query can't be null"; a 400 is the honest status
+        if(request.getQuery()==null) throw new GraphHttpException(400,"GraphQL query is required");
+        if(request.getExtensions()==null) request.setExtensions(new HashMap<>());
+        Object token=http.getAttribute(JwtServletConstants.REQUEST_ATTRIBUTE_RAW_JWT);
+        if(token instanceof String) request.getExtensions().put(TelicentGraphSchema.EXTENSION_AUTH_TOKEN,token);
+        var plugin=DataSecurityPluginLoader.load(); var base=action.getActiveDSG(); base.begin(ReadWrite.READ);
+        try(var authorizer=plugin.prepareGraphAuthorizer(ServletUtils.requestContextFrom(action))) {
+            var view=GraphProtocolServlet.authorisedView(plugin,authorizer,action,base);
+            var result=executor.execute(view,request);
+            var response=action.getResponse();
+            response.setContentType(GraphQLOverHttp.CONTENT_TYPE_GRAPHQL_RESPONSE_JSON);
+            response.setStatus(GraphQLOverHttp.selectHttpStatus(result));
+            GraphQLOverHttp.write(result,response.getOutputStream());
+        } finally { base.end(); }
     }
-
-    @Override
-    protected DatasetGraph prepare(HttpAction action, GraphQLRequest request, DatasetGraph dsg) {
-        // Decide the dataset that applies.
-        // Note that we also need to pass the authentication token for the request
-        // into the execution because, depending on the query, we may need to call
-        // out to other CORE services which will require the authentication token
-        // for access.
-        try (DataAccessAuthorizer authorizer = dataSecurityPlugin.prepareAuthorizer(requestContextFrom(action))) {
-            if (authorizer != null) {
-                final Optional<DatasetGraph> authDsg = authorizer.decideDataset(action, dsg);
-                if (authDsg.isPresent()) {
-                    final String token = findAuthToken(action);
-                    if (token != null) {
-                        request.getExtensions().put(TelicentGraphSchema.EXTENSION_AUTH_TOKEN, token);
-                    }
-                    return authDsg.get();
-                } else {
-                    return DatasetGraphFactory.empty();
-                }
-            } else {
-                return dsg;
-            }
-        }
-    }
-
-    /**
-     * Finds the authentication token that was supplied with this request, relies on the JWT Servlet Auth libraries
-     * behaviour of placing the raw JWT used to authenticate the user into the request attribute
-     * {@link JwtServletConstants#REQUEST_ATTRIBUTE_RAW_JWT}
-     *
-     * @param httpAction HTTP Action
-     * @return Authentication token
-     */
-    private String findAuthToken(HttpAction httpAction) {
-        Object rawJwt = httpAction.getRequest().getAttribute(JwtServletConstants.REQUEST_ATTRIBUTE_RAW_JWT);
-        if (rawJwt instanceof String rawJwtString) {
-            return rawJwtString;
-        }
-        return null;
-    }
-
 }

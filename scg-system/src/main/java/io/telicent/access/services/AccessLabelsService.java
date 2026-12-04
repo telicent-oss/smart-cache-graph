@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.access.services;
 
 import io.telicent.jena.abac.core.DatasetGraphABAC;
@@ -7,7 +23,7 @@ import io.telicent.labels.services.LabelsQueryService;
 import io.telicent.smart.cache.security.data.DataAccessAuthorizer;
 import io.telicent.smart.cache.security.data.labels.SecurityLabelsApplicator;
 import io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin;
-import org.apache.jena.fuseki.servlets.HttpAction;
+import io.telicent.core.runtime.GraphRequest;
 import org.apache.jena.graph.Node;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.Quad;
@@ -47,10 +63,10 @@ public class AccessLabelsService {
      * @param patterns Quad patterns, may contain {@link Node#ANY} wildcards
      * @return Visible quads and their labels, empty if nothing matches or nothing is visible
      */
-    public List<QuadLabels> getLabels(final HttpAction action, final List<Quad> patterns) {
-        try (DataAccessAuthorizer authorizer = dataSecurityPlugin.prepareAuthorizer(requestContextFrom(action))) {
+    public List<QuadLabels> getLabels(final GraphRequest action, final List<Quad> patterns) {
+        try (DataAccessAuthorizer authorizer = dataSecurityPlugin.prepareGraphAuthorizer(requestContextFrom(action))) {
             return Txn.calculateRead(datasetGraph, () -> {
-                final Optional<DatasetGraph> datasetGraphForUser = authorizer.decideDataset(action, datasetGraph);
+                final Optional<DatasetGraph> datasetGraphForUser = io.telicent.utils.ServletUtils.authorisedDataset(authorizer,action,datasetGraph);
                 if (datasetGraphForUser.isEmpty()) {
                     return List.of();
                 }

@@ -37,7 +37,7 @@ import io.telicent.smart.cache.sources.kafka.sinks.KafkaSink;
 import io.telicent.smart.cache.sources.memory.SimpleEvent;
 import org.apache.kafka.common.serialization.UUIDDeserializer;
 import org.apache.kafka.common.serialization.UUIDSerializer;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
@@ -73,8 +73,8 @@ class DockerTestDistributionLifecycleMalformedEvent {
     private static final AtomicInteger CONSUMER_ID = new AtomicInteger();
     private static final KafkaTestCluster KAFKA = new BasicKafkaTestCluster();
 
-    private FMod_DistributionLifecycle module;
-    private FusekiServer server;
+    private DistributionLifecycleService module;
+    private GraphServer server;
     private Path stateFile;
 
     @BeforeAll
@@ -120,9 +120,9 @@ class DockerTestDistributionLifecycleMalformedEvent {
             UUID after = sendAction(sink, "after", DistributionLifecycleState.Unregistered,
                                     DistributionLifecycleState.Registered);
 
-            this.server = FusekiServer.create().port(0).add("/knowledge", DatasetGraphFactory.createTxnMem()).build();
+            this.server = GraphServer.create().port(0).add("/knowledge", DatasetGraphFactory.createTxnMem()).build();
             this.server.start();
-            this.module = new FMod_DistributionLifecycle();
+            this.module = new DistributionLifecycleService();
             this.module.serverBeforeStarting(this.server);
 
             // Then valid actions either side of the malformed one are acknowledged and Graph stays ready.
@@ -165,14 +165,14 @@ class DockerTestDistributionLifecycleMalformedEvent {
     private void configureLifecycle() {
         Properties properties = new Properties();
         properties.setProperty(DISTRIBUTION_LIFECYCLE_ENABLED, "true");
-        properties.setProperty(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, "true");
+        properties.setProperty(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, "true");
         properties.setProperty(DISTRIBUTION_LIFECYCLE_STATE_FILE, this.stateFile.toString());
-        properties.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_APP_ID, APPLICATION);
-        properties.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_BOOTSTRAP_SERVERS,
+        properties.setProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_APP_ID, APPLICATION);
+        properties.setProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_BOOTSTRAP_SERVERS,
                                KAFKA.getBootstrapServers());
-        properties.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_TOPIC, TOPIC);
-        properties.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_DLQ_TOPIC, DLQ_TOPIC);
-        properties.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_CONSUMER_GROUP,
+        properties.setProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_TOPIC, TOPIC);
+        properties.setProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_DLQ_TOPIC, DLQ_TOPIC);
+        properties.setProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_CONSUMER_GROUP,
                                APPLICATION + "-" + CONSUMER_ID.incrementAndGet());
         properties.setProperty("DISTRIBUTION_LIFECYCLE_STARTUP_TIMEOUT", "PT5S");
         Configurator.setSingleSource(new PropertiesSource(properties));

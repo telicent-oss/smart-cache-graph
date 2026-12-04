@@ -110,4 +110,23 @@ public class TestDatasetIngestPause {
     void givenRealRegistry_whenFindingConnectors_thenWorksWithNoConnectors() {
         assertEquals(List.of("/nothing"), new DatasetIngestPause().connectorsFor("/nothing"));
     }
+
+    @Test
+    void givenRegisteredConnectorNotRunning_whenCheckingBeforeRestore_thenReported() {
+        DatasetIngestPause pauser = new DatasetIngestPause(() -> List.of("/knowledge", "/knowledge/upload", "/other"),
+                                                           name -> { }, name -> { }, (name, timeout) -> true,
+                                                           "/knowledge"::equals);
+
+        assertEquals(List.of("/knowledge/upload"), pauser.connectorsNotRunning("/knowledge"));
+        assertEquals(List.of(), pauser.connectorsNotRunning("/ds"), "Unregistered dataset names never block");
+    }
+
+    @Test
+    void givenAllConnectorsRunning_whenCheckingBeforeRestore_thenNothingReported() {
+        DatasetIngestPause pauser = new DatasetIngestPause(() -> List.of("/knowledge", "/knowledge/upload"),
+                                                           name -> { }, name -> { }, (name, timeout) -> true,
+                                                           name -> true);
+
+        assertEquals(List.of(), pauser.connectorsNotRunning("/knowledge"));
+    }
 }

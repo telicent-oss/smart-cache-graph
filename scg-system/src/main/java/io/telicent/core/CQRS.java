@@ -30,9 +30,9 @@ import java.util.function.Consumer;
 import io.telicent.smart.cache.sources.TelicentHeaders;
 import io.telicent.utils.UserUtils;
 import org.apache.jena.atlas.logging.Log;
-import org.apache.jena.fuseki.server.Operation;
-import org.apache.jena.fuseki.servlets.ActionService;
-import org.apache.jena.fuseki.servlets.HttpAction;
+import io.telicent.core.runtime.GraphOperation;
+import io.telicent.core.runtime.GraphHandler;
+import io.telicent.core.runtime.GraphRequest;
 import org.apache.jena.kafka.JenaKafkaException;
 import org.apache.jena.rdfpatch.RDFChanges;
 import org.apache.jena.rdfpatch.RDFPatchOps;
@@ -78,30 +78,30 @@ public class CQRS {
             return NS;
         }
 
-        public static final Operation operationUpdateCQRS =
-                Operation.alloc(CQRS.Vocab.getURI() + "update", "cqrs:update", "Update CQRS");
+        public static final GraphOperation operationUpdateCQRS =
+                GraphOperation.alloc(CQRS.Vocab.getURI() + "update", "cqrs:update", "Update CQRS");
     }
 
     /**
-     * Return an {@link ActionService} suitable for registering for {@link Operation#Update}.
+     * Return an {@link GraphHandler} suitable for registering for {@link GraphOperation#Update}.
      */
-    public static ActionService updateAction(String topic, Properties producerProperties) {
+    public static GraphHandler updateAction(String topic, Properties producerProperties) {
         Producer<String, byte[]> producer = (producerProperties == null) ? null :
                                             new KafkaProducer<>(producerProperties, new StringSerializer(),
                                                                 new ByteArraySerializer());
         return new SPARQL_Update_CQRS(UserUtils.userForRequest(), topic, producer, onBegin, onCommit, onAbort);
     }
 
-    static ActionService updateActionWithProducer(String topic, Producer<String, byte[]> producer) {
+    static GraphHandler updateActionWithProducer(String topic, Producer<String, byte[]> producer) {
         return new SPARQL_Update_CQRS(UserUtils.userForRequest(), topic, producer, onBegin, onCommit, onAbort);
     }
 
     /**
      * Setup to capture changes within the update lifecycle. Return the dataset for the update execution.
      */
-    static UpdateCQRS startOperation(String topic, Producer<String, byte[]> producer, HttpAction action,
-                                     DatasetGraph dsgBase, Consumer<HttpAction> onBegin, Consumer<HttpAction> onCommit,
-                                     Consumer<HttpAction> onAbort) {
+    static UpdateCQRS startOperation(String topic, Producer<String, byte[]> producer, GraphRequest action,
+                                     DatasetGraph dsgBase, Consumer<GraphRequest> onBegin, Consumer<GraphRequest> onCommit,
+                                     Consumer<GraphRequest> onAbort) {
         // Base dataset is only ever read.
         String hSecurityLabel = action.getRequestHeader(TelicentHeaders.SECURITY_LABEL);
         String hDistributionId = action.getRequestHeader(TelicentHeaders.DISTRIBUTION_ID);
@@ -145,7 +145,7 @@ public class CQRS {
         return updateCtl;
     }
 
-    static void finishOperation(HttpAction action, UpdateCQRS updateCtl) {
+    static void finishOperation(GraphRequest action, UpdateCQRS updateCtl) {
         onCommit.accept(action);
         updateCtl.changes.finish();
     }
@@ -164,17 +164,17 @@ public class CQRS {
     private static Symbol symbol = Symbol.create("cqrs:update");
 
     // Call just after dsg.begin.
-    static Consumer<HttpAction> onBegin = CQRS::onBegin;
+    static Consumer<GraphRequest> onBegin = CQRS::onBegin;
 
-    private static void onBegin(HttpAction action) {
+    private static void onBegin(GraphRequest action) {
         UpdateCQRS updateCtl = action.getContext().get(symbol);
         updateCtl.changesWriter.txnBegin();
     }
 
     // Call just before dsg.commit
-    static Consumer<HttpAction> onCommit = CQRS::onCommit;
+    static Consumer<GraphRequest> onCommit = CQRS::onCommit;
 
-    private static void onCommit(HttpAction action) {
+    private static void onCommit(GraphRequest action) {
         UpdateCQRS changesCtl = action.getContext().get(symbol);
         if (changesCtl == null) {
             LOG.error("[{}] onCommit: No UpdateCQRS record", action.id);
@@ -213,9 +213,9 @@ public class CQRS {
     }
 
     // Call just before dsg.commit
-    static Consumer<HttpAction> onAbort = CQRS::onAbort;
+    static Consumer<GraphRequest> onAbort = CQRS::onAbort;
 
-    private static void onAbort(HttpAction action) {
+    private static void onAbort(GraphRequest action) {
         UpdateCQRS changesCtl = action.getContext().get(symbol);
         if (changesCtl == null) {
             // May be an abort before or after UpdateCQRS exists (unlikely!)

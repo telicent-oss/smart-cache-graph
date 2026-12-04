@@ -1,16 +1,32 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core.auth;
 
 import io.telicent.core.CQRS;
-import io.telicent.jena.graphql.fuseki.SysGraphQL;
+import io.telicent.core.runtime.GraphOperation;
 import io.telicent.servlet.auth.jwt.PathExclusion;
 import io.telicent.smart.caches.configuration.auth.policy.Policy;
 import io.telicent.smart.caches.configuration.auth.policy.PolicyKind;
 import io.telicent.smart.caches.configuration.auth.policy.TelicentPermissions;
 import org.apache.commons.lang3.ArrayUtils;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.DataService;
-import org.apache.jena.fuseki.server.Endpoint;
-import org.apache.jena.fuseki.server.Operation;
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphService;
+import io.telicent.core.runtime.GraphEndpoint;
+import io.telicent.core.runtime.GraphOperation;
 import org.apache.jena.sys.JenaSystem;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -30,18 +46,39 @@ public class TestSCGAuthPolicyGeneration {
         JenaSystem.init();
     }
 
-    protected static final Operation CUSTOM_OP = Operation.alloc("https.//example.org/custom-op", "custom", "custom");
+    protected static final GraphOperation CUSTOM_OP = GraphOperation.alloc("https.//example.org/custom-op", "custom", "custom");
 
-    public static DataAccessPoint mockDataset(String datasetName) {
-        DataAccessPoint dap = mock(DataAccessPoint.class);
+    @Test
+    void directGraphPermissionsDoNotWeakenFixedEndpointPolicies() {
+        var dataset=org.apache.jena.query.DatasetFactory.createTxnMem();
+        try {
+            GraphService service=GraphService.newBuilder(dataset.asDatasetGraph())
+                    .addEndpoint(GraphOperation.GSP_Direct_R)
+                    .addEndpoint(GraphOperation.Upload,"upload")
+                    .addEndpoint(CUSTOM_OP,"custom").build();
+            GraphDatasetHandle dap=new GraphDatasetHandle("/knowledge",service);
+            Map<PathExclusion,Policy> roles=new LinkedHashMap<>(), permissions=new LinkedHashMap<>();
+            SCG_AuthPolicy.addDatasetRolesPolicy(roles,dap);
+            SCG_AuthPolicy.addDatasetPermissionsPolicy(permissions,dap);
+            verifyMatchingPolicy(permissions,"/knowledge/graphs/example",PolicyKind.REQUIRE_ALL,"api.knowledge.read");
+            Assertions.assertEquals(1,findMatchingPolicy(permissions,"/knowledge/graphs/example").values().length);
+            verifyMatchingPolicy(permissions,"/knowledge/upload",PolicyKind.REQUIRE_ALL,"api.knowledge.read","api.knowledge.write");
+            Assertions.assertEquals(Policy.DENY_ALL,findMatchingPolicy(permissions,"/knowledge/custom"));
+            Assertions.assertEquals(Policy.DENY_ALL,findMatchingPolicy(roles,"/knowledge/custom"));
+            Assertions.assertEquals(SCG_AuthPolicy.DEFAULT_ROLES,findMatchingPolicy(roles,"/knowledge/graphs/example"));
+        } finally { dataset.close(); }
+    }
+
+    public static GraphDatasetHandle mockDataset(String datasetName) {
+        GraphDatasetHandle dap = mock(GraphDatasetHandle.class);
         when(dap.getName()).thenReturn(datasetName);
-        List<Endpoint> endpoints = new ArrayList<>();
-        endpoints.add(Endpoint.create(Operation.Query, "query"));
-        endpoints.add(Endpoint.create(Operation.Upload, "upload"));
-        endpoints.add(Endpoint.create(SysGraphQL.OP_GRAPHQL, "graphql"));
-        endpoints.add(Endpoint.create(CQRS.Vocab.operationUpdateCQRS, "cqrs"));
-        endpoints.add(Endpoint.create(CUSTOM_OP, "custom"));
-        DataService ds = mock(DataService.class);
+        List<GraphEndpoint> endpoints = new ArrayList<>();
+        endpoints.add(GraphEndpoint.create(GraphOperation.Query, "query"));
+        endpoints.add(GraphEndpoint.create(GraphOperation.Upload, "upload"));
+        endpoints.add(GraphEndpoint.create(GraphOperation.GRAPHQL, "graphql"));
+        endpoints.add(GraphEndpoint.create(CQRS.Vocab.operationUpdateCQRS, "cqrs"));
+        endpoints.add(GraphEndpoint.create(CUSTOM_OP, "custom"));
+        GraphService ds = mock(GraphService.class);
         when(ds.getEndpoints()).thenReturn(endpoints);
         when(dap.getDataService()).thenReturn(ds);
         return dap;
@@ -144,7 +181,7 @@ public class TestSCGAuthPolicyGeneration {
     @Test
     public void givenBasicDataset_whenGeneratingPolicy_thenExpectedPoliciesGenerated() {
         // Given
-        DataAccessPoint dap = mockDataset("/knowledge");
+        GraphDatasetHandle dap = mockDataset("/knowledge");
 
         // When
         Map<PathExclusion, Policy> roles = new HashMap<>();
@@ -165,8 +202,8 @@ public class TestSCGAuthPolicyGeneration {
     @Test
     public void givenMultipleDatasets_whenGeneratingPolicy_thenSeparatePoliciesGenerated() {
         // Given
-        DataAccessPoint knowledge = mockDataset("/knowledge");
-        DataAccessPoint catalog = mockDataset("/catalog");
+        GraphDatasetHandle knowledge = mockDataset("/knowledge");
+        GraphDatasetHandle catalog = mockDataset("/catalog");
 
         // When
         Map<PathExclusion, Policy> roles = new HashMap<>();
@@ -193,7 +230,7 @@ public class TestSCGAuthPolicyGeneration {
     @Test
     public void givenDatasetNameWithoutLeadingSlash_whenGeneratingPolicy_thenExpectedPoliciesGenerated() {
         // Given
-        DataAccessPoint dap = mockDataset("knowledge");
+        GraphDatasetHandle dap = mockDataset("knowledge");
 
         // When
         Map<PathExclusion, Policy> roles = new HashMap<>();

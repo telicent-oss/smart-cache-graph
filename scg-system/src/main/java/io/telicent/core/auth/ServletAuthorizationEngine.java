@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core.auth;
 
 import io.telicent.servlet.auth.jwt.PathExclusion;
@@ -15,7 +31,7 @@ import java.util.Objects;
  * A Servlet runtime specific implementation of the {@link TelicentAuthorizationEngine}
  * <p>
  * The authorization policies <strong>MUST</strong> be predefined when constructing the engine, see
- * {@link SCG_AuthPolicy} for static helpers for generating policy automatically from Fuseki configuration and known
+ * {@link SCG_AuthPolicy} for static helpers for generating policy automatically from SC Graph configuration and known
  * static Telicent endpoints
  * </p>
  */
@@ -44,7 +60,7 @@ class ServletAuthorizationEngine extends TelicentAuthorizationEngine<ServletAuth
 
     @Override
     protected boolean isAuthenticated(ServletAuthorizationContext context) {
-        // If the request was authenticated by the FusekiJwtAuthFilter then it will have the JWT Servlet Auth libraries
+        // If the request was authenticated by the GraphJwtAuthFilter then it will have the JWT Servlet Auth libraries
         // wrapper around the request
         return context.request() instanceof AuthenticatedHttpServletRequest;
     }
@@ -70,18 +86,24 @@ class ServletAuthorizationEngine extends TelicentAuthorizationEngine<ServletAuth
     private Policy findPolicy(ServletAuthorizationContext context, Map<PathExclusion, Policy> policies,
                               Policy fallback) {
         String path = getEffectiveRequestPath(context);
-
+        Policy selected=fallback;
+        int specificity=-1;
         for (Map.Entry<PathExclusion, Policy> entry : policies.entrySet()) {
-            if (entry.getKey().matches(path)) {
-                return entry.getValue();
+            String pattern=entry.getKey().getPattern();
+            int wildcard=pattern.indexOf('*');
+            int prefixLength=wildcard<0 ? pattern.length() : wildcard;
+            // A parent dataset's direct-read fallback must not shadow a child dataset or fixed endpoint.
+            if (entry.getKey().matches(path) && prefixLength>specificity) {
+                selected=entry.getValue();
+                specificity=prefixLength;
             }
         }
-        return fallback;
+        return selected;
     }
 
     private static String getEffectiveRequestPath(ServletAuthorizationContext context) {
-        // NB - Due to how Fuseki dispatches requests there are Servlet's that handle general path patterns which then
-        //      call into Fuseki's custom dispatch mechanism.  So the effective path for a request which we use for
+        // NB - Due to how GraphLog dispatches requests there are Servlet's that handle general path patterns which then
+        //      call into GraphLog's custom dispatch mechanism.  So the effective path for a request which we use for
         //      matching our authorization policy is the servlet path plus the path info
         return context.request().getServletPath() + (StringUtils.isNotBlank(context.request().getPathInfo()) ?
                                                      context.request().getPathInfo() : "");

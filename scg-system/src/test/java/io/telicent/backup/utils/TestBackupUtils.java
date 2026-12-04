@@ -334,7 +334,7 @@ public class TestBackupUtils {
         jsonResponse.put("key", "value");
 
         when(response.getOutputStream()).thenReturn(outputStream);
-        doThrow(new IOException("error")).when(outputStream).print(anyString());
+        doThrow(new IOException("error")).when(outputStream).write(any(byte[].class));
 
         // when
         processResponse(response, jsonResponse);
@@ -1028,7 +1028,7 @@ public class TestBackupUtils {
         HttpServletResponse response = mock(HttpServletResponse.class);
         ServletOutputStream outputStream = mock(ServletOutputStream.class);
         when(response.getOutputStream()).thenReturn(outputStream);
-        doThrow(new IOException("Output error")).when(outputStream).print(anyString());
+        doThrow(new IOException("Output error")).when(outputStream).write(any(byte[].class));
 
         ObjectNode jsonResponse = OBJECT_MAPPER.createObjectNode();
         Exception exception = new RuntimeException("Another test error");

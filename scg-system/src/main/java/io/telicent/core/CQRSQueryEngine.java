@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
 import io.telicent.smart.cache.configuration.Configurator;
@@ -21,17 +37,17 @@ import java.util.function.BooleanSupplier;
  * A query engine for security labelled datasets that routes default graph queries to the union of all named
  * graphs.
  * <p>
- * Activated by the {@value FMod_DistributionLifecycle#ROUTE_TO_NAMED_GRAPHS} environment variable. When the variable is
+ * Activated by the {@value DistributionLifecycleService#ROUTE_TO_NAMED_GRAPHS} environment variable. When the variable is
  * absent or {@code false}, the factory will not accept queries and Jena's standard {@code QueryEngineMain} handles them
  * instead. When {@code true}, default-graph queries are resolved against the union of all named graphs.
  */
 public class CQRSQueryEngine extends QueryEngineMain {
 
     /**
-     * Reads {@value FMod_DistributionLifecycle#ROUTE_TO_NAMED_GRAPHS} from the configuration
+     * Reads {@value DistributionLifecycleService#ROUTE_TO_NAMED_GRAPHS} from the configuration
      */
     static BooleanSupplier ROUTING_CHECK =
-            () -> Configurator.get(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, Boolean::parseBoolean, false);
+            () -> Configurator.get(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, Boolean::parseBoolean, false);
 
     public CQRSQueryEngine(Query query, DatasetGraph dsg, Binding input, Context context) {
         super(query, dsg, input, context);

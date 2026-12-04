@@ -26,8 +26,8 @@ import io.telicent.jena.abac.services.AttributeService;
 import io.telicent.jena.abac.services.LibAuthService;
 import io.telicent.jena.abac.services.SimpleAttributesStore;
 import org.apache.jena.fuseki.main.FusekiMain;
-import org.apache.jena.fuseki.main.FusekiServer;
-import org.apache.jena.fuseki.main.sys.FusekiModules;
+import io.telicent.core.runtime.GraphServer;
+import java.util.List;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.apache.jena.graph.Graph;
 import org.apache.jena.riot.RDFParser;
@@ -77,9 +77,9 @@ public class TestSmartCacheGraphIntegration {
     }
 
     private static void runTest2(String configFile, int expected) {
-        FusekiServer server = launchServer(configFile);
+        GraphServer server = launchServer(configFile);
         try {
-            int port = server.getHttpPort();
+            int port = server.getPort();
             String URL = "http://localhost:" + port + "/ds";
 
             // Data and labelling.
@@ -105,16 +105,16 @@ public class TestSmartCacheGraphIntegration {
     }
 
     /** Return the mock server URL */
-    public static FusekiServer launchServer(String configFile) {
+    public static GraphServer launchServer(String configFile) {
         return launchServer(configFile, SmartCacheGraph::construct);
     }
 
     /** Launches the same authenticated test server with explicitly supplied module fixtures. */
-    public static FusekiServer launchServer(String configFile, FusekiModules modules) {
-        return launchServer(configFile, args -> FusekiMain.builder(modules, args).enablePing(true).build());
+    public static GraphServer launchServer(String configFile, List<io.telicent.core.runtime.GraphLifecycle> modules) {
+        return launchServer(configFile, args -> GraphServer.create().services(modules).configure(args).enablePing(true).build());
     }
 
-    private static FusekiServer launchServer(String configFile, Function<String[], FusekiServer> factory) {
+    private static GraphServer launchServer(String configFile, Function<String[], GraphServer> factory) {
         // Remote Attribute Store
         Graph g = RDFParser.source(DIR+"/attribute-store.ttl").toGraph();
         AttributesStore attrStore = Attributes.buildStore(g);

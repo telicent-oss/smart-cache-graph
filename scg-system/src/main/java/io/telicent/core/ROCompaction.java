@@ -37,6 +37,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -332,6 +333,44 @@ final class ROCompaction {
     private static boolean isConfigFile(Path path) {
         String name = path.getFileName().toString();
         return name.equals(Names.TDB_CONFIG_FILE) || name.endsWith(".opt");
+    }
+
+    /**
+     * Deletes compacted copies ({@code Data-NNNN-tmp}) left behind by a compaction that did not finish, e.g. because
+     * the process was killed part way through
+     * <p>
+     * Such a directory makes every later compaction refuse to run ("already exists"), so without this a single
+     * interrupted compaction blocks compaction for good (ticket 2a).
+     * Only call this when no compaction of the dataset is in progress: the check is repeated, via {@code idle}, while
+     * holding the lock every compaction in this class holds for its whole run.
+     * </p>
+     *
+     * @param container Switchable dataset
+     * @param idle      Whether no maintenance operation is in progress on the dataset
+     * @return Number of leftover copies deleted
+     */
+    static int discardLeftoverCopies(DatasetGraphSwitchable container, BooleanSupplier idle) {
+        synchronized (COMPACTION_LOCK) {
+            if (!idle.getAsBoolean()) {
+                return 0;
+            }
+            Pattern leftover = Pattern.compile(Pattern.quote(DatabaseOps.dbNameBase) + "-\\d+" + Pattern.quote(TMP_SUFFIX));
+            int deleted = 0;
+            try (Stream<Path> entries = Files.list(container.getContainerPath())) {
+                for (Path dir : entries.filter(Files::isDirectory)
+                                       .filter(p -> leftover.matcher(p.getFileName().toString()).matches())
+                                       .toList()) {
+                    LOG.warn("[Compaction] Deleting {}, left behind by a compaction that did not finish", dir);
+                    discard(dir);
+                    if (!Files.exists(dir)) {
+                        deleted++;
+                    }
+                }
+            } catch (IOException e) {
+                LOG.warn("[Compaction] Unable to check {} for leftover compaction copies", container.getContainerPath(), e);
+            }
+            return deleted;
+        }
     }
 
     private static int extractIndex(Path db) {

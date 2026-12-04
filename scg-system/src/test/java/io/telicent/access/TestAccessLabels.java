@@ -1,15 +1,31 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.access;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.telicent.LibTestsSCG;
 import io.telicent.jena.abac.fuseki.SysFusekiABAC;
-import io.telicent.labels.FMod_LabelsQuery;
+import io.telicent.labels.LabelEndpoints;
 import io.telicent.smart.cache.configuration.Configurator;
 import io.telicent.smart.cache.configuration.sources.PropertiesSource;
 import io.telicent.smart.cache.sources.TelicentHeaders;
 import io.telicent.smart.caches.configuration.auth.policy.TelicentPermissions;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -65,7 +81,7 @@ public class TestAccessLabels {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private static FusekiServer SERVER;
+    private static GraphServer SERVER;
     private static HttpClient HTTP_CLIENT;
 
     @BeforeAll
@@ -76,7 +92,7 @@ public class TestAccessLabels {
         LibTestsSCG.disableInitialCompaction();
         // Enables the admin labels endpoint, for comparison with the access controlled one
         final Properties properties = new Properties();
-        properties.put(FMod_LabelsQuery.ENABLE_LABELS_QUERY, "true");
+        properties.put(LabelEndpoints.ENABLE_LABELS_QUERY, "true");
         Configurator.addSource(new PropertiesSource(properties));
         HTTP_CLIENT = HttpClient.newHttpClient();
         SERVER = construct("--config", CONFIG_URL.getPath()).start();
@@ -103,7 +119,7 @@ public class TestAccessLabels {
     }
 
     private static void uploadData(HttpRequest.BodyPublisher data, String securityLabel) throws Exception {
-        final HttpRequest request = HttpRequest.newBuilder(URI.create(SERVER.serverURL() + DATASET_NAME + "/upload"))
+        final HttpRequest request = HttpRequest.newBuilder(URI.create(SERVER.getBaseUri() + "/" + DATASET_NAME + "/upload"))
                 .header(tokenHeader(), tokenHeaderValue(LibTestsSCG.tokenForUser("admin", DATASET_NAME)))
                 .header(TelicentHeaders.SECURITY_LABEL, securityLabel)
                 .header("Content-Type", "application/trig")
@@ -122,7 +138,7 @@ public class TestAccessLabels {
      */
     private static HttpResponse<String> callWithToken(String path, String token, String requestBody)
             throws Exception {
-        final HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(SERVER.serverURL() + path))
+        final HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(SERVER.getBaseUri() + "/" + path))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8));
         if (token != null) {

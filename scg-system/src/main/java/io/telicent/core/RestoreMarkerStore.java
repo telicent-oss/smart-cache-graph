@@ -42,7 +42,7 @@ import java.util.concurrent.ConcurrentMap;
  * The marker is written before the first of the dataset's stores is touched and removed only when the restore has
  * succeeded, so a marker that is still there on the next startup means the restore never finished.  Such a dataset may
  * have had some of its stores replaced and not others - in particular its security labels may no longer describe its
- * data - so it is <em>quarantined</em>: {@link FMod_DatasetAvailabilityFilter} refuses to serve it, rather than
+ * data - so it is <em>quarantined</em>: {@link DatasetAvailability} refuses to serve it, rather than
  * bringing it up as though nothing had happened.  See {@link RestoreMarker} for why the stores can end up out of step.
  * </p>
  * <p>
@@ -77,7 +77,7 @@ import java.util.concurrent.ConcurrentMap;
  * </p>
  * <p>
  * Markers live in the dataset's own TDB2 container directory, alongside the compaction markers written by
- * {@link FMod_InitialCompaction}, so they travel with the data they describe rather than with the backups.
+ * {@link CompactionService}, so they travel with the data they describe rather than with the backups.
  * </p>
  */
 public final class RestoreMarkerStore {

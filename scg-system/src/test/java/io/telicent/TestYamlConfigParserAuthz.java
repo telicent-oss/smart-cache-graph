@@ -26,7 +26,7 @@ import io.telicent.jena.abac.labels.hashing.HasherUtil;
 import io.telicent.jena.abac.services.SimpleAttributesStore;
 import io.telicent.smart.cache.configuration.Configurator;
 import org.apache.jena.datatypes.xsd.XSDDatatype;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.apache.jena.graph.Graph;
 import org.apache.jena.graph.Triple;
@@ -60,7 +60,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TestYamlConfigParserAuthz {
 
     private static final String DIR = "src/test/files";
-    private FusekiServer server;
+    private GraphServer server;
 
     private static final String serviceName = "ds";
     public static RowSetRewindable expectedRSR;
@@ -122,9 +122,9 @@ class TestYamlConfigParserAuthz {
         List<String> arguments = List.of("--conf", DIR + "/yaml/" + configFile);
         server = construct(arguments.toArray(new String[0])).start();
         String validToken = tokenForUser("u1");
-        LibTestsSCG.uploadFile(server.serverURL() + serviceName + "/upload",
+        LibTestsSCG.uploadFile(server.getBaseUri() + "/" + serviceName + "/upload",
                                DIR + "/yaml/data-and-labels.trig");
-        RowSetRewindable actualResponseRSR = QueryExecHTTPBuilder.service(server.serverURL() + serviceName)
+        RowSetRewindable actualResponseRSR = QueryExecHTTPBuilder.service(server.getBaseUri() + "/" + serviceName)
                 .query(queryStr)
                 .httpHeader(LibTestsSCG.tokenHeader(), LibTestsSCG.tokenHeaderValue(validToken))
                 .select().rewindable();
@@ -142,7 +142,7 @@ class TestYamlConfigParserAuthz {
         server = construct(arguments.toArray(new String[0])).start();
         RowSetRewindable actualResponseRSR;
         String validToken = tokenForUser("u1");
-        LibTestsSCG.uploadFile(server.serverURL() + serviceName + "/upload", DIR + "/yaml/data-and-labels.trig");
+        LibTestsSCG.uploadFile(server.getBaseUri() + "/" + serviceName + "/upload", DIR + "/yaml/data-and-labels.trig");
 
         LabelsStore labelsStore =
                 createLabelsStoreRocksDB(new File("target/labels-test"), null,
@@ -163,7 +163,7 @@ class TestYamlConfigParserAuthz {
         }
         iterator.close();
 
-        actualResponseRSR = QueryExecHTTPBuilder.service(server.serverURL() + serviceName)
+        actualResponseRSR = QueryExecHTTPBuilder.service(server.getBaseUri() + "/" + serviceName)
                 .query(queryStr)
                 .httpHeader(LibTestsSCG.tokenHeader(),
                         LibTestsSCG.tokenHeaderValue(validToken))
@@ -183,10 +183,10 @@ class TestYamlConfigParserAuthz {
         List<String> arguments = List.of("--conf", DIR + "/yaml/config-abac-remote-attributes.yaml");
         server = construct(arguments.toArray(new String[0])).start();
         String validToken = tokenForUser("u1");
-        LibTestsSCG.uploadFile(server.serverURL() + serviceName + "/upload",
+        LibTestsSCG.uploadFile(server.getBaseUri() + "/" + serviceName + "/upload",
                                DIR + "/yaml/data-and-labels.trig");//load(server);
 
-        RowSetRewindable actualResponseRSR = QueryExecHTTPBuilder.service(server.serverURL() + serviceName)
+        RowSetRewindable actualResponseRSR = QueryExecHTTPBuilder.service(server.getBaseUri() + "/" + serviceName)
                                                                  .query(queryStr)
                                                                  .httpHeader(LibTestsSCG.tokenHeader(),
                                                                              LibTestsSCG.tokenHeaderValue(validToken))
@@ -203,9 +203,9 @@ class TestYamlConfigParserAuthz {
         server = construct(arguments.toArray(new String[0])).start();
         RowSetRewindable actualResponseRSR;
         String validToken = tokenForUser("u1");
-        LibTestsSCG.uploadFile(server.serverURL() + serviceName + "/upload",
+        LibTestsSCG.uploadFile(server.getBaseUri() + "/" + serviceName + "/upload",
                                DIR + "/yaml/data-no-labels.trig");//load(server);
-        actualResponseRSR = QueryExecHTTPBuilder.service(server.serverURL() + serviceName)
+        actualResponseRSR = QueryExecHTTPBuilder.service(server.getBaseUri() + "/" + serviceName)
                 .query(queryStr)
                 .httpHeader(LibTestsSCG.tokenHeader(),
                         LibTestsSCG.tokenHeaderValue(validToken))

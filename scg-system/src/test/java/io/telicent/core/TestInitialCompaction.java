@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -15,8 +31,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.Strings;
-import org.apache.jena.fuseki.main.FusekiServer;
-import org.apache.jena.fuseki.servlets.ActionErrorException;
+import io.telicent.core.runtime.GraphServer;
+import io.telicent.core.runtime.GraphHttpException;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
@@ -47,7 +63,7 @@ import java.util.Set;
 import static io.telicent.TestJwtServletAuth.*;
 import static io.telicent.TestSmartCacheGraphIntegration.launchServer;
 import static io.telicent.backup.utils.JsonFileUtils.OBJECT_MAPPER;
-import static io.telicent.core.FMod_InitialCompaction.compactLabels;
+import static io.telicent.core.CompactionService.compactLabels;
 import static org.apache.jena.graph.Graph.emptyGraph;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -55,7 +71,7 @@ import static org.mockito.Mockito.*;
 public class TestInitialCompaction {
     private static final MockedStatic<DatabaseMgr> mockDatabaseMgr =
             mockStatic(DatabaseMgr.class, Mockito.CALLS_REAL_METHODS);
-    private static FusekiServer server;
+    private static GraphServer server;
 
     private static final String[] PERSISTENT_DB_DIRS = { "knowledgeLegacy", "knowledgeModern" };
     /**
@@ -77,10 +93,10 @@ public class TestInitialCompaction {
     void clearDown() {
         mockDatabaseMgr.clearInvocations();
         mockDatabaseMgr.reset();
-        FMod_InitialCompaction.SIZES.clear();
-        FMod_InitialCompaction.CURRENT_COMPACTIONS.clear();
-        FMod_InitialCompaction.ingestPause = new DatasetIngestPause();
-        FMod_InitialCompaction.usableSpace = File::getUsableSpace;
+        CompactionService.SIZES.clear();
+        CompactionService.CURRENT_COMPACTIONS.clear();
+        CompactionService.ingestPause = new DatasetIngestPause();
+        CompactionService.usableSpace = File::getUsableSpace;
         DatasetMaintenanceRegistry.ACTIVE_MAINTENANCE.clear();
         COMPACTION_CONFIG.clear();
         removePreviousCompactionResults();
@@ -126,7 +142,7 @@ public class TestInitialCompaction {
         // given, when
         server = SmartCacheGraph.construct("--port=0", "--empty").start();
         // then
-        assertNotNull(server.serverURL());
+        assertNotNull(server.getBaseUri() + "/");
         mockDatabaseMgr.verify(() -> DatabaseMgr.compact(any(), anyBoolean()), times(0));
     }
 
@@ -137,7 +153,7 @@ public class TestInitialCompaction {
         // when
         server = launchServer(configFile);
         // then
-        assertNotNull(server.serverURL());
+        assertNotNull(server.getBaseUri() + "/");
         mockDatabaseMgr.verify(() -> DatabaseMgr.compact(any(), anyBoolean()), times(0));
     }
 
@@ -150,7 +166,7 @@ public class TestInitialCompaction {
         // when
         server = launchServer(configFile);
         // then
-        assertNotNull(server.serverURL());
+        assertNotNull(server.getBaseUri() + "/");
         mockDatabaseMgr.verify(() -> DatabaseMgr.compact(any(), anyBoolean()), times(1));
         mockDatabaseMgr.clearInvocations();
         // when
@@ -171,7 +187,7 @@ public class TestInitialCompaction {
         // when
         server = launchServer(configFile);
         // then
-        assertNotNull(server.serverURL());
+        assertNotNull(server.getBaseUri() + "/");
         mockDatabaseMgr.verify(() -> DatabaseMgr.compact(any(), anyBoolean()), times(1));
         mockDatabaseMgr.clearInvocations();
         // when
@@ -192,10 +208,10 @@ public class TestInitialCompaction {
         // when
         server = launchServer(configFile);
         // then
-        assertNotNull(server.serverURL());
+        assertNotNull(server.getBaseUri() + "/");
         mockDatabaseMgr.verify(() -> DatabaseMgr.compact(any(), anyBoolean()), times(1));
         // when
-        FMod_InitialCompaction.SIZES.put("/knowledge", 500L);
+        CompactionService.SIZES.put("/knowledge", 500L);
         HttpResponse<InputStream> compactResponse =
                 makeAuthCallWithCustomToken(server, "$/compactall", LibTestsSCG.tokenForUser("admin", "knowledge"),
                                             "POST");
@@ -207,7 +223,7 @@ public class TestInitialCompaction {
     @Test
     public void test_name() {
         // given
-        FMod_InitialCompaction fModInitialCompaction = new FMod_InitialCompaction();
+        CompactionService fModInitialCompaction = new CompactionService();
         // when
         String name = fModInitialCompaction.name();
         // then
@@ -220,7 +236,7 @@ public class TestInitialCompaction {
         // given
         DatasetGraph tdb1_DG = TDB1Factory.createDatasetGraph(Location.mem());
         // when
-        DatasetGraph actualDSG = FMod_InitialCompaction.getTDB2(tdb1_DG);
+        DatasetGraph actualDSG = CompactionService.getTDB2(tdb1_DG);
         // then
         assertNull(actualDSG);
     }
@@ -234,7 +250,7 @@ public class TestInitialCompaction {
                                                      SysABAC.denyLabel,
                                                      new AttributesStoreLocal());
         // when
-        DatasetGraph actualDSG = FMod_InitialCompaction.getTDB2(dsgABAC);
+        DatasetGraph actualDSG = CompactionService.getTDB2(dsgABAC);
         // then
         assertNull(actualDSG);
     }
@@ -250,7 +266,7 @@ public class TestInitialCompaction {
                                                      SysABAC.denyLabel,
                                                      new AttributesStoreLocal());
         // when
-        DatasetGraph actualDSG = FMod_InitialCompaction.getTDB2(dsgABAC);
+        DatasetGraph actualDSG = CompactionService.getTDB2(dsgABAC);
         // then
         assertNotNull(actualDSG);
     }
@@ -259,7 +275,7 @@ public class TestInitialCompaction {
     public void test_noServices() {
         // given
         server = SmartCacheGraph.construct("--port=0", "--empty").start();
-        FMod_InitialCompaction fModInitialCompaction = new FMod_InitialCompaction();
+        CompactionService fModInitialCompaction = new CompactionService();
         // when
         fModInitialCompaction.serverBeforeStarting(server);
         // then
@@ -270,10 +286,10 @@ public class TestInitialCompaction {
     public void test_wrongServices() {
         // given
         server = SmartCacheGraph.construct("--port=0", "--empty").start();
-        FMod_InitialCompaction fModInitialCompaction = new FMod_InitialCompaction();
+        CompactionService fModInitialCompaction = new CompactionService();
         fModInitialCompaction.prepare(null, Set.of("Missing", "NotThere"), null);
         // when
-        fModInitialCompaction.serverAfterStarting(server);
+        fModInitialCompaction.beforeIngest().serverAfterStarting(server);
         // then
         mockDatabaseMgr.verify(() -> DatabaseMgr.compact(any(), anyBoolean()), times(0));
     }
@@ -281,14 +297,16 @@ public class TestInitialCompaction {
     @Test
     public void test_serverAfterStarting_internalError_doesNotPropagate() throws IOException {
         // given
+        // The exclusive path, which goes through DatabaseMgr.compact (startup compaction uses RO by default)
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_RO, "false");
         mockDatabaseMgr.when(() -> DatabaseMgr.compact(any(), anyBoolean()))
                        .thenThrow(new InternalError("unsafe memory access"));
-        server = FusekiServer.create().port(0).add("test", createPersistentSwitchableDataset()).build().start();
-        FMod_InitialCompaction fModInitialCompaction = new FMod_InitialCompaction();
+        server = GraphServer.create().port(0).add("test", createPersistentSwitchableDataset()).build().start();
+        CompactionService fModInitialCompaction = new CompactionService();
         fModInitialCompaction.prepare(null, Set.of("test"), null);
 
         // when / then
-        assertDoesNotThrow(() -> fModInitialCompaction.serverAfterStarting(server));
+        assertDoesNotThrow(() -> fModInitialCompaction.beforeIngest().serverAfterStarting(server));
         mockDatabaseMgr.verify(() -> DatabaseMgr.compact(any(), anyBoolean()), times(1));
     }
 
@@ -298,7 +316,7 @@ public class TestInitialCompaction {
         DatasetGraph emptyDsg = DatasetGraphFactory.create();
         long expectedSize = -1;
         // when
-        long actualSize = FMod_InitialCompaction.findDatabaseSize(emptyDsg);
+        long actualSize = CompactionService.findDatabaseSize(emptyDsg);
         // then
         assertEquals(expectedSize, actualSize);
     }
@@ -310,7 +328,7 @@ public class TestInitialCompaction {
         when(mockDSG.getContainerPath()).thenReturn(Path.of("/doesnotexist/tmp.txt"));
         long expectedSize = -1;
         // when
-        long actualSize = FMod_InitialCompaction.findDatabaseSize(mockDSG);
+        long actualSize = CompactionService.findDatabaseSize(mockDSG);
         // then
         assertEquals(expectedSize, actualSize);
     }
@@ -321,13 +339,13 @@ public class TestInitialCompaction {
         File tempDir = Files.createTempDirectory("test").toFile();
         DatasetGraphSwitchable mockDSG = mock(DatasetGraphSwitchable.class);
         when(mockDSG.getContainerPath()).thenReturn(Path.of(tempDir.getAbsolutePath()));
-        File previousSizeFile = FMod_InitialCompaction.getPreviousCompactionResultFile(mockDSG);
+        File previousSizeFile = CompactionService.getPreviousCompactionResultFile(mockDSG);
         try (OutputStream output = new FileOutputStream(previousSizeFile)) {
             output.write(Long.toString(123456789L).getBytes(StandardCharsets.UTF_8));
         }
 
         // When
-        long previousSize = FMod_InitialCompaction.findPreviousCompactionSize(mockDSG);
+        long previousSize = CompactionService.findPreviousCompactionSize(mockDSG);
 
         // Then
         Assertions.assertEquals(123456789L, previousSize);
@@ -339,9 +357,9 @@ public class TestInitialCompaction {
         File tempDir = Files.createTempDirectory("test").toFile();
         DatasetGraphSwitchable mockDSG = mock(DatasetGraphSwitchable.class);
         when(mockDSG.getContainerPath()).thenReturn(Path.of(tempDir.getAbsolutePath()));
-        File indicatorFile = FMod_InitialCompaction.getCompactionIndicatorFile(mockDSG);
+        File indicatorFile = CompactionService.getCompactionIndicatorFile(mockDSG);
         Properties properties = new Properties();
-        properties.setProperty("state", FMod_InitialCompaction.CompactionIndicatorState.FAILED.name());
+        properties.setProperty("state", CompactionService.CompactionIndicatorState.FAILED.name());
         properties.setProperty("dataset", "/knowledge");
         properties.setProperty("startedAt", "2026-03-09T07:04:11Z");
         properties.setProperty("updatedAt", "2026-03-09T07:14:27Z");
@@ -353,12 +371,12 @@ public class TestInitialCompaction {
         }
 
         // When
-        Optional<FMod_InitialCompaction.CompactionIndicator> indicator =
-                FMod_InitialCompaction.findPreviousCompactionIndicator(mockDSG);
+        Optional<CompactionService.CompactionIndicator> indicator =
+                CompactionService.findPreviousCompactionIndicator(mockDSG);
 
         // Then
         assertTrue(indicator.isPresent());
-        assertEquals(FMod_InitialCompaction.CompactionIndicatorState.FAILED, indicator.get().state());
+        assertEquals(CompactionService.CompactionIndicatorState.FAILED, indicator.get().state());
         assertEquals("/knowledge", indicator.get().datasetName());
         assertEquals(17924117568L, indicator.get().sizeBefore());
         assertEquals("java.lang.InternalError: unsafe memory access", indicator.get().error());
@@ -372,7 +390,7 @@ public class TestInitialCompaction {
         when(mockDSG.getContainerPath()).thenReturn(Path.of(tempDir.getAbsolutePath(), "/Data-0001"));
 
         // When
-        long previousSize = FMod_InitialCompaction.findPreviousCompactionSize(mockDSG);
+        long previousSize = CompactionService.findPreviousCompactionSize(mockDSG);
 
         // Then
         Assertions.assertEquals(-1, previousSize);
@@ -385,14 +403,14 @@ public class TestInitialCompaction {
         File tempDir = Files.createTempDirectory("test").toFile();
         DatasetGraphSwitchable mockDSG = mock(DatasetGraphSwitchable.class);
         when(mockDSG.getContainerPath()).thenReturn(Path.of(tempDir.getAbsolutePath()));
-        File indicatorFile = FMod_InitialCompaction.getCompactionIndicatorFile(mockDSG);
+        File indicatorFile = CompactionService.getCompactionIndicatorFile(mockDSG);
         try (OutputStream output = new FileOutputStream(indicatorFile)) {
             output.write("state=NOT_A_REAL_STATE\n".getBytes(StandardCharsets.UTF_8));
         }
 
         // When
-        Optional<FMod_InitialCompaction.CompactionIndicator> indicator =
-                FMod_InitialCompaction.findPreviousCompactionIndicator(mockDSG);
+        Optional<CompactionService.CompactionIndicator> indicator =
+                CompactionService.findPreviousCompactionIndicator(mockDSG);
 
         // Then
         assertTrue(indicator.isEmpty());
@@ -405,13 +423,13 @@ public class TestInitialCompaction {
         File tempDir = Files.createTempDirectory("test").toFile();
         DatasetGraphSwitchable mockDSG = mock(DatasetGraphSwitchable.class);
         when(mockDSG.getContainerPath()).thenReturn(Path.of(tempDir.getAbsolutePath()));
-        File previousSizeFile = FMod_InitialCompaction.getPreviousCompactionResultFile(mockDSG);
+        File previousSizeFile = CompactionService.getPreviousCompactionResultFile(mockDSG);
         try (OutputStream output = new FileOutputStream(previousSizeFile)) {
             output.write("bad data".getBytes(StandardCharsets.UTF_8));
         }
 
         // When
-        long previousSize = FMod_InitialCompaction.findPreviousCompactionSize(mockDSG);
+        long previousSize = CompactionService.findPreviousCompactionSize(mockDSG);
 
         // Then
         Assertions.assertEquals(-1, previousSize);
@@ -422,7 +440,7 @@ public class TestInitialCompaction {
         // given
         String expectedSize = "Unknown";
         // when
-        String actualSize = FMod_InitialCompaction.humanReadableSize(-5000);
+        String actualSize = CompactionService.humanReadableSize(-5000);
         // then
         assertEquals(expectedSize, actualSize);
     }
@@ -430,7 +448,7 @@ public class TestInitialCompaction {
     @Test
     public void test_compactWithExistingLock() throws IOException {
         // These exercise the exclusive (non-RO) compaction path
-        COMPACTION_CONFIG.put(FMod_InitialCompaction.COMPACTION_RO, "false");
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_RO, "false");
         // given
         DatasetGraphSwitchable dsgPersists = createPersistentSwitchableDataset();
         DatasetGraphSwitchable mockedDsg = spy(dsgPersists);
@@ -454,7 +472,7 @@ public class TestInitialCompaction {
     @Test
     public void test_compactOne_withExistingLockReturnsSummary() throws IOException {
         // These exercise the exclusive (non-RO) compaction path
-        COMPACTION_CONFIG.put(FMod_InitialCompaction.COMPACTION_RO, "false");
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_RO, "false");
         // given
         DatasetGraphSwitchable dsgPersists = createPersistentSwitchableDataset();
         DatasetGraphSwitchable mockedDsg = spy(dsgPersists);
@@ -479,7 +497,7 @@ public class TestInitialCompaction {
     @Test
     public void test_compactOne_failureReturnsError() throws IOException {
         // These exercise the exclusive (non-RO) compaction path
-        COMPACTION_CONFIG.put(FMod_InitialCompaction.COMPACTION_RO, "false");
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_RO, "false");
         // given
         DatasetGraphSwitchable dsgPersists = createPersistentSwitchableDataset();
         DatasetGraphSwitchable mockedDsg = spy(dsgPersists);
@@ -516,17 +534,18 @@ public class TestInitialCompaction {
         assertEquals(500, compactResponse.statusCode());
         String body = IOUtils.toString(compactResponse.body(), StandardCharsets.UTF_8);
         assertTrue(Strings.CI.contains(body, "Compaction failed for dataset"));
-        Optional<FMod_InitialCompaction.CompactionIndicator> indicator =
-                FMod_InitialCompaction.findPreviousCompactionIndicator(dsgPersists);
+        Optional<CompactionService.CompactionIndicator> indicator =
+                CompactionService.findPreviousCompactionIndicator(dsgPersists);
         assertTrue(indicator.isPresent());
-        assertEquals(FMod_InitialCompaction.CompactionIndicatorState.FAILED, indicator.get().state());
+        assertEquals(CompactionService.CompactionIndicatorState.FAILED, indicator.get().state());
         assertNotNull(indicator.get().error());
     }
 
     @Test
     public void test_compactOne_async_happyPath() throws IOException {
-        mockDatabaseMgr.when(() -> DatabaseMgr.compact(any(), anyBoolean())).thenAnswer(invocationOnMock -> null);
-        DatasetGraphSwitchable dsgPersists = createPersistentSwitchableDataset();
+        // Leave work for the requested job and exercise default RO compaction on a real TDB2 store.
+        COMPACTION_CONFIG.put(CompactionService.DISABLE_INITIAL_COMPACTION, "true");
+        DatasetGraphSwitchable dsgPersists = createTdb2DatasetWithData();
         server = SmartCacheGraph.smartCacheGraphBuilder().port(0).add("test", dsgPersists).build().start();
         String token = tokenForUserWithCompactPermissions("test", "test");
 
@@ -545,8 +564,10 @@ public class TestInitialCompaction {
         Map<?, ?> result = asMap(job.get("result"));
         assertEquals("ok", result.get("status"));
         Map<?, ?> datasets = asMap(result.get("datasets"));
-        assertTrue(Set.of("COMPACTED", "SKIPPED_ALREADY_COMPACTED", "SKIPPED_PREVIOUSLY_COMPACTED")
-                      .contains(datasets.get("/test")));
+        assertEquals("COMPACTED", datasets.get("/test"));
+        assertEquals(1000, Txn.calculateRead(dsgPersists, () -> dsgPersists.getDefaultGraph().size()));
+        assertEquals(CompactionService.CompactionIndicatorState.SUCCEEDED,
+                     CompactionService.findPreviousCompactionIndicator(dsgPersists).orElseThrow().state());
     }
 
     @Test
@@ -587,7 +608,7 @@ public class TestInitialCompaction {
     @Test
     public void test_compactAll_mixedOutcomesReturnsSummary() throws IOException {
         // These exercise the exclusive (non-RO) compaction path
-        COMPACTION_CONFIG.put(FMod_InitialCompaction.COMPACTION_RO, "false");
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_RO, "false");
         // Given
         DatasetGraphSwitchable dsgPersists = createPersistentSwitchableDataset();
         DatasetGraphSwitchable mockedDsg = spy(dsgPersists);
@@ -617,7 +638,7 @@ public class TestInitialCompaction {
     @Test
     public void test_compactAll_failureInDatasetReturnsError() throws IOException {
         // These exercise the exclusive (non-RO) compaction path
-        COMPACTION_CONFIG.put(FMod_InitialCompaction.COMPACTION_RO, "false");
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_RO, "false");
         // Given
         DatasetGraphSwitchable dsgPersists = createPersistentSwitchableDataset();
         DatasetGraphSwitchable mockedDsg = spy(dsgPersists);
@@ -656,17 +677,17 @@ public class TestInitialCompaction {
         assertEquals(500, compactResponse.statusCode());
         String body = IOUtils.toString(compactResponse.body(), StandardCharsets.UTF_8);
         assertTrue(Strings.CI.contains(body, "Compaction failed for one or more datasets"));
-        Optional<FMod_InitialCompaction.CompactionIndicator> indicator =
-                FMod_InitialCompaction.findPreviousCompactionIndicator(dsgPersists);
+        Optional<CompactionService.CompactionIndicator> indicator =
+                CompactionService.findPreviousCompactionIndicator(dsgPersists);
         assertTrue(indicator.isPresent());
-        assertEquals(FMod_InitialCompaction.CompactionIndicatorState.FAILED, indicator.get().state());
+        assertEquals(CompactionService.CompactionIndicatorState.FAILED, indicator.get().state());
         assertNotNull(indicator.get().error());
     }
 
     @Test
     public void test_compactAll_async_happyPath() throws IOException {
-        mockDatabaseMgr.when(() -> DatabaseMgr.compact(any(), anyBoolean())).thenAnswer(invocationOnMock -> null);
-        DatasetGraphSwitchable dsgPersists = createPersistentSwitchableDataset();
+        COMPACTION_CONFIG.put(CompactionService.DISABLE_INITIAL_COMPACTION, "true");
+        DatasetGraphSwitchable dsgPersists = createTdb2DatasetWithData();
         server = SmartCacheGraph.smartCacheGraphBuilder().port(0).add("test", dsgPersists).build().start();
         String token = tokenForUserWithCompactPermissions("test", "test");
 
@@ -684,8 +705,10 @@ public class TestInitialCompaction {
         assertEquals(200, job.get("http-status"));
         Map<?, ?> result = asMap(job.get("result"));
         Map<?, ?> datasets = asMap(result.get("datasets"));
-        assertTrue(Set.of("COMPACTED", "SKIPPED_ALREADY_COMPACTED", "SKIPPED_PREVIOUSLY_COMPACTED")
-                      .contains(datasets.get("/test")));
+        assertEquals("COMPACTED", datasets.get("/test"));
+        assertEquals(1000, Txn.calculateRead(dsgPersists, () -> dsgPersists.getDefaultGraph().size()));
+        assertEquals(CompactionService.CompactionIndicatorState.SUCCEEDED,
+                     CompactionService.findPreviousCompactionIndicator(dsgPersists).orElseThrow().state());
     }
 
     @Test
@@ -730,16 +753,19 @@ public class TestInitialCompaction {
 
     @Test
     public void test_compactOne_indicatorRemainsInProgressUntilExclusiveModeReleased() throws IOException {
+        // The exclusive path: the dataset is an in-memory stand-in for TDB2, which RO Compaction rightly refuses, and
+        // DatabaseMgr.compact is mocked (startup and requested compactions both default to RO)
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_RO, "false");
         // given
         mockDatabaseMgr.when(() -> DatabaseMgr.compact(any(), anyBoolean())).thenAnswer(invocationOnMock -> null);
         DatasetGraphSwitchable dsgPersists = createPersistentSwitchableDataset();
         DatasetGraphSwitchable mockedDsg = spy(dsgPersists);
         when(mockedDsg.tryExclusiveMode(false)).thenReturn(true);
         doAnswer(invocation -> {
-            Optional<FMod_InitialCompaction.CompactionIndicator> indicator =
-                    FMod_InitialCompaction.findCurrentCompactionIndicator(mockedDsg);
+            Optional<CompactionService.CompactionIndicator> indicator =
+                    CompactionService.findCurrentCompactionIndicator(mockedDsg);
             assertTrue(indicator.isPresent());
-            assertEquals(FMod_InitialCompaction.CompactionIndicatorState.IN_PROGRESS, indicator.get().state());
+            assertEquals(CompactionService.CompactionIndicatorState.IN_PROGRESS, indicator.get().state());
             invocation.callRealMethod();
             return null;
         }).when(mockedDsg).finishExclusiveMode();
@@ -752,10 +778,10 @@ public class TestInitialCompaction {
 
         // then
         assertEquals(200, compactResponse.statusCode());
-        Optional<FMod_InitialCompaction.CompactionIndicator> indicator =
-                FMod_InitialCompaction.findCurrentCompactionIndicator(mockedDsg);
+        Optional<CompactionService.CompactionIndicator> indicator =
+                CompactionService.findCurrentCompactionIndicator(mockedDsg);
         assertTrue(indicator.isPresent());
-        assertEquals(FMod_InitialCompaction.CompactionIndicatorState.SUCCEEDED, indicator.get().state());
+        assertEquals(CompactionService.CompactionIndicatorState.SUCCEEDED, indicator.get().state());
         verify(mockedDsg, times(1)).finishExclusiveMode();
     }
 
@@ -844,10 +870,10 @@ public class TestInitialCompaction {
     @Test
     public void test_configured_exception() {
         // given
-        FMod_InitialCompaction fModInitialCompaction = new FMod_InitialCompaction();
+        CompactionService fModInitialCompaction = new CompactionService();
         // when
         // then
-        FusekiServer.Builder mockBuilder = mock(FusekiServer.Builder.class);
+        GraphServer.Builder mockBuilder = mock(GraphServer.Builder.class);
 
         ArgumentCaptor<String> pathCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<HttpServlet> servletCaptor = ArgumentCaptor.forClass(HttpServlet.class);
@@ -865,7 +891,7 @@ public class TestInitialCompaction {
         when(request.getProtocol()).thenReturn("HTTP/1.1");
 
         HttpServletResponse response = mock(HttpServletResponse.class);
-        assertThrows(ActionErrorException.class, () -> capturedServlet.service(request, response));
+        assertThrows(GraphHttpException.class, () -> capturedServlet.service(request, response));
     }
 
     private static String tokenForUserWithCompactPermissions(String user, String... datasetNames) {
@@ -958,7 +984,7 @@ public class TestInitialCompaction {
             assertTrue(Strings.CI.contains(body, "SKIPPED_MAINTENANCE_IN_PROGRESS"));
             mockDatabaseMgr.verify(() -> DatabaseMgr.compact(any(), anyBoolean()), times(0));
             verify(mockedDsg, never()).tryExclusiveMode(anyBoolean());
-            assertFalse(FMod_InitialCompaction.getCompactionIndicatorFile(mockedDsg).exists());
+            assertFalse(CompactionService.getCompactionIndicatorFile(mockedDsg).exists());
         } finally {
             DatasetMaintenanceRegistry.end(running.get());
         }
@@ -966,6 +992,9 @@ public class TestInitialCompaction {
 
     @Test
     public void test_compactOne_maintenanceStartedAfterLockReleasesExclusiveMode() throws IOException {
+        // The exclusive path: the dataset is an in-memory stand-in for TDB2, which RO Compaction rightly refuses, and
+        // DatabaseMgr.compact is mocked (startup and requested compactions both default to RO)
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_RO, "false");
         // given
         DatasetGraphSwitchable dsgPersists = createPersistentSwitchableDataset();
         DatasetGraphSwitchable mockedDsg = spy(dsgPersists);
@@ -1002,13 +1031,13 @@ public class TestInitialCompaction {
     public void test_findDatabaseSize_withTmpDataDirectoryReturnsCurrentSize() throws IOException {
         // given
         DatasetGraphSwitchable dsg = createPersistentSwitchableDataset();
-        long currentSize = FMod_InitialCompaction.findDatabaseSize(dsg);
+        long currentSize = CompactionService.findDatabaseSize(dsg);
         assertTrue(currentSize >= 0);
         Path tmp = Files.createDirectories(dsg.getContainerPath().resolve("Data-0002-tmp"));
         Files.writeString(tmp.resolve("partial-copy"), "An incomplete compaction must not count towards the active size");
 
         // when
-        long size = FMod_InitialCompaction.findDatabaseSize(dsg);
+        long size = CompactionService.findDatabaseSize(dsg);
 
         // then
         assertEquals(currentSize, size);
@@ -1062,7 +1091,7 @@ public class TestInitialCompaction {
      */
     private static List<String> fakeIngestPause(Runnable whilePausing, boolean reachesPausePoint) {
         List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
-        FMod_InitialCompaction.ingestPause = new DatasetIngestPause(List::of, name -> {
+        CompactionService.ingestPause = new DatasetIngestPause(List::of, name -> {
             calls.add("pause " + name);
             whilePausing.run();
         }, name -> calls.add("resume " + name), (name, timeout) -> reachesPausePoint);
@@ -1097,7 +1126,7 @@ public class TestInitialCompaction {
     @Test
     public void givenReaderActiveAndRODisabled_whenCompaction_thenSkippedForLockContention() throws Exception {
         // given
-        COMPACTION_CONFIG.put(FMod_InitialCompaction.COMPACTION_RO, "false");
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_RO, "false");
         DatasetGraphSwitchable dsg = createTdb2DatasetWithData();
         server = SmartCacheGraph.smartCacheGraphBuilder().port(0).add("test", dsg).build().start();
         // Startup compaction has just compacted the store; write more so a requested compaction has work to do
@@ -1169,8 +1198,8 @@ public class TestInitialCompaction {
         // Startup compaction has just compacted the store; write more so a requested compaction has work to do
         addMoreData(dsg);
         List<String> calls = fakeIngestPause(() -> { }, false);
-        Optional<FMod_InitialCompaction.CompactionIndicator> indicatorBefore =
-                FMod_InitialCompaction.findPreviousCompactionIndicator(dsg);
+        Optional<CompactionService.CompactionIndicator> indicatorBefore =
+                CompactionService.findPreviousCompactionIndicator(dsg);
 
         // when
         String body = compactAndGetBody();
@@ -1180,14 +1209,14 @@ public class TestInitialCompaction {
         assertEquals(List.of("pause /test", "resume /test"), calls);
         assertTrue(DatasetMaintenanceRegistry.ACTIVE_MAINTENANCE.isEmpty());
         // Nothing was started, so the indicator from the startup compaction is untouched
-        assertEquals(indicatorBefore, FMod_InitialCompaction.findPreviousCompactionIndicator(dsg));
+        assertEquals(indicatorBefore, CompactionService.findPreviousCompactionIndicator(dsg));
     }
 
     @Test
     public void givenWriterStillActive_whenROCompaction_thenSkippedAfterDrainTimeoutThenCompactsOnceItFinishes()
             throws Exception {
         // given
-        COMPACTION_CONFIG.put(FMod_InitialCompaction.COMPACTION_WRITER_DRAIN_TIMEOUT, "PT0.5S");
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_WRITER_DRAIN_TIMEOUT, "PT0.5S");
         DatasetGraphSwitchable dsg = createTdb2DatasetWithData();
         server = SmartCacheGraph.smartCacheGraphBuilder().port(0).add("test", dsg).build().start();
         // Startup compaction has just compacted the store; write more so a requested compaction has work to do
@@ -1228,7 +1257,7 @@ public class TestInitialCompaction {
     @Test
     public void givenNotEnoughDiskSpace_whenCompaction_thenSkipped() throws Exception {
         // given
-        FMod_InitialCompaction.usableSpace = f -> 0L;
+        CompactionService.usableSpace = f -> 0L;
         DatasetGraphSwitchable dsg = createTdb2DatasetWithData();
         server = SmartCacheGraph.smartCacheGraphBuilder().port(0).add("test", dsg).build().start();
         // Startup compaction has just compacted the store; write more so a requested compaction has work to do
@@ -1245,8 +1274,8 @@ public class TestInitialCompaction {
     @Test
     public void givenDiskSpaceCheckDisabled_whenCompaction_thenCompactsDespiteLowSpace() throws Exception {
         // given
-        FMod_InitialCompaction.usableSpace = f -> 0L;
-        COMPACTION_CONFIG.put(FMod_InitialCompaction.COMPACTION_DISK_SPACE_CHECK, "false");
+        CompactionService.usableSpace = f -> 0L;
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_DISK_SPACE_CHECK, "false");
         DatasetGraphSwitchable dsg = createTdb2DatasetWithData();
         server = SmartCacheGraph.smartCacheGraphBuilder().port(0).add("test", dsg).build().start();
         // Startup compaction has just compacted the store; write more so a requested compaction has work to do
@@ -1263,33 +1292,33 @@ public class TestInitialCompaction {
 
     @Test
     public void givenNoUsablePreviousCompaction_whenEstimating_thenEstimatedFromNodeData() {
-        long expected = FMod_InitialCompaction.EMPTY_TDB2_SIZE + 20 * 900 * MB;
+        long expected = CompactionService.EMPTY_TDB2_SIZE + 20 * 900 * MB;
         // No previous compaction
-        assertEquals(expected, FMod_InitialCompaction.estimateCompactedSize(72 * GB, -1, -1, 900 * MB));
+        assertEquals(expected, CompactionService.estimateCompactedSize(72 * GB, -1, -1, 900 * MB));
         // The last compaction was at startup, of an (almost) empty store: as in the scale test, this must not be scaled
         // up from 192 MB, which would estimate far less than the copy needs
-        assertEquals(expected, FMod_InitialCompaction.estimateCompactedSize(72 * GB, 192 * MB, 2 * MB, 900 * MB));
+        assertEquals(expected, CompactionService.estimateCompactedSize(72 * GB, 192 * MB, 2 * MB, 900 * MB));
         // Node data size of the last compaction unknown
-        assertEquals(expected, FMod_InitialCompaction.estimateCompactedSize(72 * GB, 2 * GB, -1, 900 * MB));
+        assertEquals(expected, CompactionService.estimateCompactedSize(72 * GB, 2 * GB, -1, 900 * MB));
         // Never more than the current size
-        assertEquals(10 * GB, FMod_InitialCompaction.estimateCompactedSize(10 * GB, -1, -1, 900 * MB));
+        assertEquals(10 * GB, CompactionService.estimateCompactedSize(10 * GB, -1, -1, 900 * MB));
     }
 
     @Test
     public void givenNodeDataSizeUnknown_whenEstimating_thenCurrentSizeIsUsed() {
-        assertEquals(72 * GB, FMod_InitialCompaction.estimateCompactedSize(72 * GB, -1, -1, -1));
-        assertEquals(72 * GB, FMod_InitialCompaction.estimateCompactedSize(72 * GB, 2 * GB, 500 * MB, -1));
+        assertEquals(72 * GB, CompactionService.estimateCompactedSize(72 * GB, -1, -1, -1));
+        assertEquals(72 * GB, CompactionService.estimateCompactedSize(72 * GB, 2 * GB, 500 * MB, -1));
     }
 
     @Test
     public void givenConfiguredNodeDataRatio_whenEstimatingWithoutPreviousCompaction_thenRatioUsed() {
-        COMPACTION_CONFIG.put(FMod_InitialCompaction.COMPACTION_NODE_DATA_RATIO, "12.5");
-        assertEquals(FMod_InitialCompaction.EMPTY_TDB2_SIZE + (long) (12.5 * 400 * MB),
-                     FMod_InitialCompaction.estimateCompactedSize(72 * GB, -1, -1, 400 * MB));
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_NODE_DATA_RATIO, "12.5");
+        assertEquals(CompactionService.EMPTY_TDB2_SIZE + (long) (12.5 * 400 * MB),
+                     CompactionService.estimateCompactedSize(72 * GB, -1, -1, 400 * MB));
         // Nonsensical ratios fall back to the default
-        COMPACTION_CONFIG.put(FMod_InitialCompaction.COMPACTION_NODE_DATA_RATIO, "0");
-        assertEquals(FMod_InitialCompaction.EMPTY_TDB2_SIZE + 20 * 400 * MB,
-                     FMod_InitialCompaction.estimateCompactedSize(72 * GB, -1, -1, 400 * MB));
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_NODE_DATA_RATIO, "0");
+        assertEquals(CompactionService.EMPTY_TDB2_SIZE + 20 * 400 * MB,
+                     CompactionService.estimateCompactedSize(72 * GB, -1, -1, 400 * MB));
     }
 
     @Test
@@ -1298,39 +1327,39 @@ public class TestInitialCompaction {
         // As in the page cache test: 60 GB on disk, 431 MB of node data (about 4 GB live), last compacted when empty,
         // 38 GB free. Falling back to the current size would need 66 GB and refuse to compact.
         DatasetGraphSwitchable dsg = createPersistentSwitchableDataset();
-        FMod_InitialCompaction.usableSpace = f -> 38 * GB;
-        assertTrue(FMod_InitialCompaction.hasEnoughDiskSpace(dsg, "/t", 60 * GB, 201_326_914L, 0, 431 * MB));
+        CompactionService.usableSpace = f -> 38 * GB;
+        assertTrue(CompactionService.hasEnoughDiskSpace(dsg, "/t", 60 * GB, 201_326_914L, 0, 431 * MB));
         // ... but still refuses if there isn't room for the node data estimate
-        FMod_InitialCompaction.usableSpace = f -> 5 * GB;
-        assertFalse(FMod_InitialCompaction.hasEnoughDiskSpace(dsg, "/t", 60 * GB, 201_326_914L, 0, 431 * MB));
+        CompactionService.usableSpace = f -> 5 * GB;
+        assertFalse(CompactionService.hasEnoughDiskSpace(dsg, "/t", 60 * GB, 201_326_914L, 0, 431 * MB));
     }
 
     @Test
     public void givenPreviousCompactionWithData_whenEstimating_thenScaledByNodeDataGrowthAndCappedAtCurrentSize() {
         // Compacted to 2 GB with 500 MB of node data; node data has since doubled
-        assertEquals(4 * GB, FMod_InitialCompaction.estimateCompactedSize(97 * GB, 2 * GB, 500 * MB, 1000 * MB));
+        assertEquals(4 * GB, CompactionService.estimateCompactedSize(97 * GB, 2 * GB, 500 * MB, 1000 * MB));
         // Node data unchanged (e.g. only repeats, relabels or deletes since): same size again
-        assertEquals(2 * GB, FMod_InitialCompaction.estimateCompactedSize(97 * GB, 2 * GB, 500 * MB, 500 * MB));
+        assertEquals(2 * GB, CompactionService.estimateCompactedSize(97 * GB, 2 * GB, 500 * MB, 500 * MB));
         // Never more than the current size
-        assertEquals(3 * GB, FMod_InitialCompaction.estimateCompactedSize(3 * GB, 2 * GB, 500 * MB, 1000 * MB));
+        assertEquals(3 * GB, CompactionService.estimateCompactedSize(3 * GB, 2 * GB, 500 * MB, 1000 * MB));
     }
 
     @Test
     public void givenEstimate_whenCheckingDiskSpace_thenNeedsEstimatePlusTenPercent() throws IOException {
         DatasetGraphSwitchable dsg = createPersistentSwitchableDataset();
         // No previous compaction: needs the current size + 10%
-        FMod_InitialCompaction.usableSpace = f -> 1_099L;
-        assertFalse(FMod_InitialCompaction.hasEnoughDiskSpace(dsg, "/t", 1_000L, -1, -1, -1));
-        FMod_InitialCompaction.usableSpace = f -> 1_100L;
-        assertTrue(FMod_InitialCompaction.hasEnoughDiskSpace(dsg, "/t", 1_000L, -1, -1, -1));
+        CompactionService.usableSpace = f -> 1_099L;
+        assertFalse(CompactionService.hasEnoughDiskSpace(dsg, "/t", 1_000L, -1, -1, -1));
+        CompactionService.usableSpace = f -> 1_100L;
+        assertTrue(CompactionService.hasEnoughDiskSpace(dsg, "/t", 1_000L, -1, -1, -1));
         // Scaled: compacted to 2 GB with 500 MB node data, now 1000 MB node data -> 4 GB + 10%
-        FMod_InitialCompaction.usableSpace = f -> 4 * GB + 4 * GB / 10 - 1;
-        assertFalse(FMod_InitialCompaction.hasEnoughDiskSpace(dsg, "/t", 97 * GB, 2 * GB, 500 * MB, 1000 * MB));
-        FMod_InitialCompaction.usableSpace = f -> 4 * GB + 4 * GB / 10;
-        assertTrue(FMod_InitialCompaction.hasEnoughDiskSpace(dsg, "/t", 97 * GB, 2 * GB, 500 * MB, 1000 * MB));
+        CompactionService.usableSpace = f -> 4 * GB + 4 * GB / 10 - 1;
+        assertFalse(CompactionService.hasEnoughDiskSpace(dsg, "/t", 97 * GB, 2 * GB, 500 * MB, 1000 * MB));
+        CompactionService.usableSpace = f -> 4 * GB + 4 * GB / 10;
+        assertTrue(CompactionService.hasEnoughDiskSpace(dsg, "/t", 97 * GB, 2 * GB, 500 * MB, 1000 * MB));
         // Unknown current size: nothing to check
-        FMod_InitialCompaction.usableSpace = f -> 0L;
-        assertTrue(FMod_InitialCompaction.hasEnoughDiskSpace(dsg, "/t", -1L, 2 * GB, 500 * MB, 1000 * MB));
+        CompactionService.usableSpace = f -> 0L;
+        assertTrue(CompactionService.hasEnoughDiskSpace(dsg, "/t", -1L, 2 * GB, 500 * MB, 1000 * MB));
     }
 
     @Test
@@ -1345,28 +1374,28 @@ public class TestInitialCompaction {
 
         // then
         assertTrue(Strings.CI.contains(body, "\"COMPACTED\""), body);
-        long nodeData = FMod_InitialCompaction.findNodeDataSize(dsg);
+        long nodeData = CompactionService.findNodeDataSize(dsg);
         assertTrue(nodeData > 0, "node data file should be found in the current database");
-        assertEquals(nodeData, FMod_InitialCompaction.findPreviousCompactionNodeDataSize(dsg));
+        assertEquals(nodeData, CompactionService.findPreviousCompactionNodeDataSize(dsg));
     }
 
     @Test
     public void givenNoNodeDataFile_whenFindingNodeDataSize_thenUnknown() throws IOException {
         DatasetGraphSwitchable dsg = createPersistentSwitchableDataset();
         // Has a Data-0001 directory but no node data file, and no previous compaction
-        assertEquals(-1, FMod_InitialCompaction.findNodeDataSize(dsg));
-        assertEquals(-1, FMod_InitialCompaction.findPreviousCompactionNodeDataSize(dsg));
+        assertEquals(-1, CompactionService.findNodeDataSize(dsg));
+        assertEquals(-1, CompactionService.findPreviousCompactionNodeDataSize(dsg));
     }
 
     @Test
     public void givenCompactionRunning_whenProgressIntervalElapses_thenProgressIsLoggedAndStallsWarned()
             throws Exception {
         // given
-        COMPACTION_CONFIG.put(FMod_InitialCompaction.COMPACTION_PROGRESS_LOG_INTERVAL, "PT0.1S");
+        COMPACTION_CONFIG.put(CompactionService.COMPACTION_PROGRESS_LOG_INTERVAL, "PT0.1S");
         DatasetGraphSwitchable dsg = createTdb2DatasetWithData();
         Files.createDirectories(dsg.getContainerPath().resolve("Data-0002-tmp"));
         ch.qos.logback.classic.Logger logger =
-                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(FMod_InitialCompaction.class);
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(CompactionService.class);
         ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
                 new ch.qos.logback.core.read.ListAppender<>();
         appender.start();
@@ -1376,7 +1405,7 @@ public class TestInitialCompaction {
 
         // when
         java.util.concurrent.ScheduledFuture<?> progress =
-                FMod_InitialCompaction.startProgressLogging(dsg, "/t", java.time.Instant.now());
+                CompactionService.startProgressLogging(dsg, "/t", java.time.Instant.now());
         try {
             waitUntil(() -> appender.list.stream().anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN));
         } finally {

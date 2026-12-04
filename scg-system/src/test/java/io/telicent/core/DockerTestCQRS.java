@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -17,7 +33,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.jena.atlas.lib.FileOps;
 import org.apache.jena.atlas.web.HttpException;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.apache.jena.sparql.exec.RowSet;
 import org.apache.jena.sparql.exec.RowSetOps;
@@ -116,7 +132,7 @@ public class DockerTestCQRS {
     public static final String CONTRACTOR = "contractor";
     protected static KafkaTestCluster KAFKA;
 
-    protected FusekiServer server;
+    protected GraphServer server;
 
     @BeforeAll
     protected static void setupFuseki() throws Exception {
@@ -152,7 +168,7 @@ public class DockerTestCQRS {
 
     @AfterEach
     protected void teardown() {
-        // Stop the Fuseki server (if any) after each test
+        // Stop the GraphLog server (if any) after each test
         if (server != null) {
             server.stop();
             server = null;
@@ -167,7 +183,7 @@ public class DockerTestCQRS {
         Configurator.activeSources()
                     .removeIf(s -> !StringUtils.isAllBlank(
                             s.get(DistributionLifecycleConfiguration.DISTRIBUTION_LIFECYCLE_ENABLED),
-                            s.get(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS)));
+                            s.get(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS)));
     }
 
     private String url(String x) {
@@ -406,7 +422,7 @@ public class DockerTestCQRS {
     public void givenEmptyDataset_whenUsingNamedGraphRoutingMode_thenUpdatesRequireDistributionId() {
         // Given
         Properties properties = new Properties();
-        properties.put(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, true);
+        properties.put(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, true);
         Configurator.addSource(new PropertiesSource(properties));
         server = launchServer(SCG_CQRS_CONFIG);
         String u1 = LibTestsSCG.tokenForUser(USER_1, DATASET_NAME);
@@ -423,7 +439,7 @@ public class DockerTestCQRS {
     public void givenEmptyDataset_whenUsingNamedGraphRoutingModeAndDistributionLifecycle_thenUpdatesRequireDistributionIdToBeInKnownGoodState() {
         // Given
         Properties properties = new Properties();
-        properties.put(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, true);
+        properties.put(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, true);
         properties.put(DistributionLifecycleConfiguration.DISTRIBUTION_LIFECYCLE_ENABLED, true);
         Configurator.addSource(new PropertiesSource(properties));
         server = launchServer(SCG_CQRS_CONFIG);
@@ -441,7 +457,7 @@ public class DockerTestCQRS {
     public void givenEmptyDataset_whenUsingNamedGraphRoutingModeAndDistributionLifecycle_thenUpdatesRequireDistributionLifecycleTrackerToBeRunning() {
         // Given
         Properties properties = new Properties();
-        properties.put(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, true);
+        properties.put(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, true);
         properties.put(DistributionLifecycleConfiguration.DISTRIBUTION_LIFECYCLE_ENABLED, true);
         mockDistributionLifecycleTracker(null, false);
         Configurator.addSource(new PropertiesSource(properties));
@@ -462,7 +478,7 @@ public class DockerTestCQRS {
     public void givenEmptyDataset_whenUsingNamedGraphRoutingMode_thenUpdatesRoutedByDistributionId() {
         // Given
         Properties properties = new Properties();
-        properties.put(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, true);
+        properties.put(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, true);
         Configurator.addSource(new PropertiesSource(properties));
         server = launchServer(SCG_CQRS_CONFIG);
         String u1 = LibTestsSCG.tokenForUser(USER_1, DATASET_NAME);
@@ -474,16 +490,16 @@ public class DockerTestCQRS {
         verifyDataVisible(url(QUERY_ENDPOINT), NAMED_GRAPHS_QUERY, u1, 1);
     }
 
-    private FusekiServer launchServer(String configFile) {
+    private GraphServer launchServer(String configFile) {
         if (!DistributionLifecycleConfiguration.isEnabled()) {
             return io.telicent.TestSmartCacheGraphIntegration.launchServer(configFile);
         }
         // CQRS request validation reads the registry fixture. The asynchronous ingest path must receive the same
         // tracker/store, rather than trying to start a separate tracker against a lifecycle topic this test doesn't own.
         DistributionLifecycleTracker fixture = DistributionLifecycleTrackerRegistry.getInstance();
-        FMod_DistributionLifecycle lifecycle = new FMod_DistributionLifecycle() {
+        DistributionLifecycleService lifecycle = new DistributionLifecycleService() {
             @Override
-            DistributionLifecycleTracker createTracker(FusekiServer server, String bootstrap, Properties properties,
+            DistributionLifecycleTracker createTracker(GraphServer server, String bootstrap, Properties properties,
                     String app, String topic, String dlq, String group, String stateFile) {
                 if (fixture == null) {
                     throw new IllegalStateException("No lifecycle tracker supplied by the CQRS test fixture");
@@ -496,17 +512,17 @@ public class DockerTestCQRS {
                 return fixture;
             }
         };
-        var modules = SmartCacheGraph.modules().asList().stream().map(module -> {
-            if (module instanceof FMod_FusekiKafkaSCG) {
-                return new FMod_FusekiKafkaSCG(lifecycle);
+        var modules = SmartCacheGraph.modules().stream().map(module -> {
+            if (module instanceof GraphIngestionService) {
+                return new GraphIngestionService(lifecycle);
             }
-            if (module instanceof FMod_DistributionLifecycle) {
+            if (module instanceof DistributionLifecycleService) {
                 return lifecycle;
             }
             return module;
         }).toList();
         return io.telicent.TestSmartCacheGraphIntegration.launchServer(configFile,
-                org.apache.jena.fuseki.main.sys.FusekiModules.create(modules));
+                modules);
     }
 
     private static void mockDistributionLifecycleTracker(DistributionLifecycleStateStore stateStore,
@@ -527,7 +543,7 @@ public class DockerTestCQRS {
     public void givenEmptyDataset_whenUsingNamedGraphRoutingModeAndDistributionLifecycle_thenUpdatesRoutedByDistributionIdForValidDistribution() {
         // Given
         Properties properties = new Properties();
-        properties.put(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, true);
+        properties.put(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, true);
         properties.put(DistributionLifecycleConfiguration.DISTRIBUTION_LIFECYCLE_ENABLED, true);
         Configurator.addSource(new PropertiesSource(properties));
         DistributionLifecycleStateStore stateStore = mockStateStore(DistributionLifecycleState.Active);
@@ -547,7 +563,7 @@ public class DockerTestCQRS {
     public void givenEmptyDataset_whenUsingNamedGraphRoutingModeAndDistributionLifecycle_thenUpdatesRejectedForDistributionIdInInvalidState() {
         // Given
         Properties properties = new Properties();
-        properties.put(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, true);
+        properties.put(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, true);
         properties.put(DistributionLifecycleConfiguration.DISTRIBUTION_LIFECYCLE_ENABLED, true);
         Configurator.addSource(new PropertiesSource(properties));
         DistributionLifecycleStateStore stateStore = mockStateStore(DistributionLifecycleState.Unregistered);
@@ -567,7 +583,7 @@ public class DockerTestCQRS {
     public void givenPopulatedData_whenPerformingDeleteInsertWhereViaCqrsUsingNamedGraphRoutingAndDistributionLifecycle_thenDataModified() {
         // Given
         Properties properties = new Properties();
-        properties.put(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, true);
+        properties.put(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, true);
         properties.put(DistributionLifecycleConfiguration.DISTRIBUTION_LIFECYCLE_ENABLED, true);
         Configurator.addSource(new PropertiesSource(properties));
         DistributionLifecycleStateStore stateStore = mockStateStore(DistributionLifecycleState.Active);
@@ -594,7 +610,7 @@ public class DockerTestCQRS {
 
         // When
         final HttpRequest request = HttpRequest.newBuilder()
-                                               .uri(URI.create(server.serverURL() + "$/ready"))
+                                               .uri(URI.create(server.getBaseUri() + "/" + "$/ready"))
                                                .header("Content-type", "application/json")
                                                .GET()
                                                .build();

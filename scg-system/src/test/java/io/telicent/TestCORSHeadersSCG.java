@@ -18,7 +18,7 @@ package io.telicent;
 
 import io.telicent.core.SmartCacheGraph;
 import io.telicent.jena.abac.core.Attributes;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.apache.jena.http.HttpEnv;
 import org.apache.jena.http.HttpLib;
@@ -41,7 +41,7 @@ class TestCORSHeadersSCG {
 
     private static final String EXPECTED_ALLOWED_HEADERS = "X-Requested-With,Content-Type,Accept,Origin,Last-Modified,Authorization,Custom-Header";
 
-    private static FusekiServer server;
+    private static GraphServer server;
 
     @BeforeAll
     static void createAndSetupFusekiServer() throws Exception {
@@ -98,8 +98,8 @@ class TestCORSHeadersSCG {
 
     private HttpResponse<InputStream> makeOptionsCallWithGivenAllowHeaders(String accessControlRequestHeaders) {
         HttpRequest.Builder builder =
-                HttpLib.requestBuilderFor(server.serverURL())
-                       .uri(toRequestURI(server.serverURL()))
+                HttpLib.requestBuilderFor(server.getBaseUri() + "/")
+                       .uri(toRequestURI(server.getBaseUri() + "/"))
                        .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
                         .headers("Access-Control-Request-Method", "POST",
                         "Access-Control-Request-Headers",accessControlRequestHeaders,

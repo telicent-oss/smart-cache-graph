@@ -1,7 +1,23 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
-import org.apache.jena.fuseki.kafka.FKRegistry;
-import org.apache.jena.fuseki.kafka.FKS;
+import io.telicent.core.runtime.KafkaConnectorRegistry;
+import io.telicent.core.runtime.KafkaRuntime;
 import org.apache.jena.kafka.KConnectorDesc;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,13 +29,14 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
  * Pauses, and later resumes, the Kafka projectors that write into a dataset, e.g. so a maintenance operation can run
  * while no ingest is in progress.
  * <p>
- * Projectors are registered with Fuseki Kafka under their connector's {@code fk:fusekiServiceName}, which may be the
+ * Projectors are registered with SC Graph Kafka under their connector's {@code fk:fusekiServiceName}, which may be the
  * dataset itself (e.g. {@code /knowledge}) or one of its endpoints (e.g. {@code /knowledge/upload}). Pausing only the
  * dataset name silently does nothing for the latter (and still reports success), so the registered connectors are
  * matched against the dataset name, and those are paused along with the dataset name itself.
@@ -72,7 +89,7 @@ public final class DatasetIngestPause {
         }
 
         /**
-         * @return Fuseki Kafka connector names (projector registry keys) that this handle paused or tried to pause
+         * @return SC Graph Kafka connector names (projector registry keys) that this handle paused or tried to pause
          */
         public List<String> connectorNames() {
             return connectorNames;
@@ -92,25 +109,52 @@ public final class DatasetIngestPause {
     private final Consumer<String> pause;
     private final Consumer<String> resume;
     private final BiPredicate<String, Duration> waitForPause;
+    private final Predicate<String> isRunning;
 
     /**
-     * Creates an instance backed by the Fuseki Kafka registry
+     * Creates an instance backed by the SC Graph Kafka registry
      */
     public DatasetIngestPause() {
-        this(() -> FKRegistry.get().getConnectors().stream().map(KConnectorDesc::getDatasetName).toList(),
-             FKS::pauseProjectors, FKS::resumeProjectors, FKS::waitForPause);
+        this(() -> KafkaConnectorRegistry.get().getConnectors().stream().map(KConnectorDesc::getDatasetName).toList(),
+             KafkaRuntime::pauseProjectors, KafkaRuntime::resumeProjectors, KafkaRuntime::waitForPause,
+             KafkaRuntime::hasActiveConnector);
     }
 
     DatasetIngestPause(Supplier<Collection<String>> connectorNames, Consumer<String> pause, Consumer<String> resume,
                        BiPredicate<String, Duration> waitForPause) {
+        this(connectorNames, pause, resume, waitForPause, name -> true);
+    }
+
+    DatasetIngestPause(Supplier<Collection<String>> connectorNames, Consumer<String> pause, Consumer<String> resume,
+                       BiPredicate<String, Duration> waitForPause, Predicate<String> isRunning) {
         this.connectorNames = Objects.requireNonNull(connectorNames);
         this.pause = Objects.requireNonNull(pause);
         this.resume = Objects.requireNonNull(resume);
         this.waitForPause = Objects.requireNonNull(waitForPause);
+        this.isRunning = Objects.requireNonNull(isRunning);
     }
 
     /**
-     * Finds the Fuseki Kafka projector names that may write into the given dataset: the dataset name itself plus any
+     * Finds the configured Kafka connectors for a dataset that are not consuming yet (ingest has not started, or the
+     * connector has stopped)
+     * <p>
+     * Their consumer offsets cannot be changed, so an operation that has to rewind them, such as a restore, must not
+     * go ahead while this is non-empty.
+     * </p>
+     *
+     * @param datasetName Dataset name
+     * @return Registered connector names with no running projector
+     */
+    public List<String> connectorsNotRunning(String datasetName) {
+        Collection<String> registered = connectorNames.get();
+        return connectorsFor(datasetName).stream()
+                                         .filter(registered::contains)
+                                         .filter(name -> !isRunning.test(name))
+                                         .toList();
+    }
+
+    /**
+     * Finds the SC Graph Kafka projector names that may write into the given dataset: the dataset name itself plus any
      * registered connector whose service name is the dataset or one of its endpoints
      *
      * @param datasetName Dataset name, e.g. {@code /knowledge}
