@@ -149,6 +149,9 @@ These bound the heap relative to container memory, control how aggressively the 
 > **Update (October 2026):** for Graph, the 100 MB direct memory cap must be paired with `JETTY_OUTPUT_BUFFER_SIZE`
 > (the chart now sets it to 64 KiB). Without it, Graph spends a large share of its time in `System.gc()` full
 > collections under query load. See [Direct memory and the Jetty output buffer](#direct-memory-and-the-jetty-output-buffer).
+>
+> **Update (December 2026):** this applies to Fuseki-based Graph only. The native Graph runtime does not use Jetty, so
+> `JETTY_OUTPUT_BUFFER_SIZE` has gone; the 100 MB cap stays, with plenty of headroom (see the end of the section below).
 
 **Observability (CORE-1147).** RocksDB now exposes OpenTelemetry metrics (memory gauges, transaction counters including active transactions, internal stats), and `smart-caches-core` reports **Max/Total/Free** memory separately and **periodically logs memory every 5 minutes** (configurable via `MEMORY_INFO_INTERVAL` / `--memory-info-interval`). Disk-usage metrics were added for RocksDB and TDB2.
 
@@ -190,6 +193,12 @@ once it fills, so an error after that point can only truncate the response rathe
 in GC and direct buffer memory. A steady stream of `G1 Old Generation` collections, or direct memory repeatedly climbing
 to the cap, means the buffer size isn't set. `-XX:+ExplicitGCInvokesConcurrent` removes the stop-the-world pauses but
 costs around a quarter of peak throughput, so treat it as a stop-gap only.
+
+**Native Graph runtime (December 2026).** Without Fuseki, Graph serves HTTP with Grizzly, which writes responses
+through heap buffers, so this source of churn is gone and `JETTY_OUTPUT_BUFFER_SIZE` with it. Measured on a Mac with
+the chart's JVM settings (2 GB heap, `-XX:MaxDirectMemorySize=100m`), 16 clients for 65 s mixing full-dataset SELECTs
+(300,000 rows), CONSTRUCTs and Graph Store dumps: direct memory peaked at 10.1 MB, with no `System.gc()` collections
+under load and no direct memory errors. The 100 MB cap is kept as a bound with about tenfold headroom.
 
 ---
 

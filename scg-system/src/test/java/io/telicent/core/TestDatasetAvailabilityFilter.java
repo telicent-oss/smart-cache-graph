@@ -1,10 +1,26 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
 import io.telicent.LibTestsSCG;
 import io.telicent.smart.cache.configuration.Configurator;
 import io.telicent.smart.cache.configuration.sources.PropertiesSource;
 import io.telicent.smart.caches.configuration.auth.AuthConstants;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.http.HttpEnv;
 import org.apache.jena.tdb2.store.DatasetGraphSwitchable;
 import org.junit.jupiter.api.AfterEach;
@@ -33,7 +49,7 @@ public class TestDatasetAvailabilityFilter {
     private static final Properties AUTH_DISABLED_PROPERTIES = new Properties();
     private static final PropertiesSource AUTH_DISABLED_SOURCE = new PropertiesSource(AUTH_DISABLED_PROPERTIES);
 
-    private FusekiServer server;
+    private GraphServer server;
     private DatasetGraphSwitchable dataset;
 
     private void startServer() throws IOException {
@@ -54,7 +70,7 @@ public class TestDatasetAvailabilityFilter {
 
     @AfterEach
     void tearDown() {
-        FMod_InitialCompaction.CURRENT_COMPACTIONS.clear();
+        CompactionService.CURRENT_COMPACTIONS.clear();
         DatasetMaintenanceRegistry.ACTIVE_MAINTENANCE.clear();
         RestoreMarkerStore.MARKERS.clear();
         Configurator.reset();
@@ -78,7 +94,7 @@ public class TestDatasetAvailabilityFilter {
         startServer(dsg);
 
         HttpRequest request = HttpRequest.newBuilder()
-                                         .uri(URI.create(server.serverURL() + "ds/query?query="
+                                         .uri(URI.create(server.getBaseUri() + "/" + "ds/query?query="
                                                  + URLEncoder.encode("SELECT * WHERE { ?s ?p ?o }",
                                                                      StandardCharsets.UTF_8)))
                                          .GET()
@@ -130,7 +146,7 @@ public class TestDatasetAvailabilityFilter {
         markMaintenanceInProgress(dataset, DatasetMaintenanceRegistry.MaintenanceOperation.COMPACTION);
 
         HttpRequest request = HttpRequest.newBuilder()
-                                         .uri(URI.create(server.serverURL() + "ds/query?query="
+                                         .uri(URI.create(server.getBaseUri() + "/" + "ds/query?query="
                                                  + URLEncoder.encode("SELECT * WHERE { ?s ?p ?o }",
                                                                      StandardCharsets.UTF_8)))
                                          .GET()
@@ -154,7 +170,7 @@ public class TestDatasetAvailabilityFilter {
         markMaintenanceInProgress(dataset, DatasetMaintenanceRegistry.MaintenanceOperation.COMPACTION);
 
         HttpRequest request = HttpRequest.newBuilder()
-                                         .uri(URI.create(server.serverURL() + "$/ping"))
+                                         .uri(URI.create(server.getBaseUri() + "/" + "$/ping"))
                                          .GET()
                                          .build();
 
@@ -171,7 +187,7 @@ public class TestDatasetAvailabilityFilter {
         markMaintenanceInProgress(dataset, DatasetMaintenanceRegistry.MaintenanceOperation.RESTORE);
 
         HttpRequest request = HttpRequest.newBuilder()
-                                         .uri(URI.create(server.serverURL() + "ds/query?query="
+                                         .uri(URI.create(server.getBaseUri() + "/" + "ds/query?query="
                                                  + URLEncoder.encode("SELECT * WHERE { ?s ?p ?o }",
                                                                      StandardCharsets.UTF_8)))
                                          .GET()
@@ -190,7 +206,7 @@ public class TestDatasetAvailabilityFilter {
         markMaintenanceInProgress(dataset, DatasetMaintenanceRegistry.MaintenanceOperation.BACKUP);
 
         HttpRequest request = HttpRequest.newBuilder()
-                                         .uri(URI.create(server.serverURL() + "ds/query?query="
+                                         .uri(URI.create(server.getBaseUri() + "/" + "ds/query?query="
                                                  + URLEncoder.encode("SELECT * WHERE { ?s ?p ?o }",
                                                                      StandardCharsets.UTF_8)))
                                          .GET()
@@ -208,23 +224,23 @@ public class TestDatasetAvailabilityFilter {
         Set<String> datasetNames = Set.of("/ds", "/other");
 
         assertEquals(Optional.of("/ds"),
-                     FMod_DatasetAvailabilityFilter.datasetNameForPath("/ds", datasetNames));
+                     DatasetAvailability.datasetNameForPath("/ds", datasetNames));
         assertEquals(Optional.of("/ds"),
-                     FMod_DatasetAvailabilityFilter.datasetNameForPath("/ds/query", datasetNames));
+                     DatasetAvailability.datasetNameForPath("/ds/query", datasetNames));
         assertEquals(Optional.of("/ds"),
-                     FMod_DatasetAvailabilityFilter.datasetNameForPath("/ds/access/query", datasetNames));
+                     DatasetAvailability.datasetNameForPath("/ds/access/query", datasetNames));
         assertEquals(Optional.of("/ds"),
-                     FMod_DatasetAvailabilityFilter.datasetNameForPath("/$/labels/ds", datasetNames));
+                     DatasetAvailability.datasetNameForPath("/$/labels/ds", datasetNames));
     }
 
     @Test
     void datasetNameForPath_ignoresControlPaths() {
         Set<String> datasetNames = Set.of("/ds");
 
-        assertTrue(FMod_DatasetAvailabilityFilter.datasetNameForPath("/$/ping", datasetNames).isEmpty());
-        assertTrue(FMod_DatasetAvailabilityFilter.datasetNameForPath("/$/compact/ds", datasetNames).isEmpty());
-        assertTrue(FMod_DatasetAvailabilityFilter.datasetNameForPath("/$/backups/create", datasetNames).isEmpty());
-        assertTrue(FMod_DatasetAvailabilityFilter.datasetNameForPath("/unknown/query", datasetNames).isEmpty());
+        assertTrue(DatasetAvailability.datasetNameForPath("/$/ping", datasetNames).isEmpty());
+        assertTrue(DatasetAvailability.datasetNameForPath("/$/compact/ds", datasetNames).isEmpty());
+        assertTrue(DatasetAvailability.datasetNameForPath("/$/backups/create", datasetNames).isEmpty());
+        assertTrue(DatasetAvailability.datasetNameForPath("/unknown/query", datasetNames).isEmpty());
     }
 
     @Test
@@ -238,9 +254,9 @@ public class TestDatasetAvailabilityFilter {
         markMaintenanceInProgress(datasetOne, DatasetMaintenanceRegistry.MaintenanceOperation.COMPACTION);
 
         Optional<DatasetGraphSwitchable> resolvedOne =
-                FMod_DatasetAvailabilityFilter.datasetForPath("/ds/query", datasetNames, serverOneDatasets);
+                DatasetAvailability.datasetForPath("/ds/query", datasetNames, serverOneDatasets);
         Optional<DatasetGraphSwitchable> resolvedTwo =
-                FMod_DatasetAvailabilityFilter.datasetForPath("/ds/query", datasetNames, serverTwoDatasets);
+                DatasetAvailability.datasetForPath("/ds/query", datasetNames, serverTwoDatasets);
 
         assertTrue(resolvedOne.isPresent());
         assertTrue(resolvedTwo.isPresent());
@@ -253,7 +269,7 @@ public class TestDatasetAvailabilityFilter {
     // ---------------------------------------------------------------------------------------------------------------
 
     private int send(String method, String path, String contentType, String body) throws IOException, InterruptedException {
-        HttpRequest.Builder builder = HttpRequest.newBuilder().uri(URI.create(server.serverURL() + path));
+        HttpRequest.Builder builder = HttpRequest.newBuilder().uri(URI.create(server.getBaseUri() + "/" + path));
         if (contentType != null) {
             builder.header("Content-Type", contentType);
         }
@@ -306,46 +322,49 @@ public class TestDatasetAvailabilityFilter {
 
     @Test
     void givenRequests_whenClassifyingReads_thenOnlyReadOnlyRequestsQualify() {
-        org.apache.jena.fuseki.server.DataService service =
-                org.apache.jena.fuseki.server.DataService.newBuilder()
+        io.telicent.core.runtime.GraphService service =
+                io.telicent.core.runtime.GraphService.newBuilder()
                         .dataset(org.apache.jena.sparql.core.DatasetGraphFactory.createTxnMem())
-                        .addEndpoint(org.apache.jena.fuseki.server.Operation.Query, "query")
-                        .addEndpoint(org.apache.jena.fuseki.server.Operation.Update, "update")
-                        .addEndpoint(org.apache.jena.fuseki.server.Operation.GSP_RW, "data")
-                        .addEndpoint(io.telicent.jena.graphql.fuseki.SysGraphQL.OP_GRAPHQL, "graphql")
+                        .addEndpoint(io.telicent.core.runtime.GraphOperation.Query, "query")
+                        .addEndpoint(io.telicent.core.runtime.GraphOperation.Update, "update")
+                        .addEndpoint(io.telicent.core.runtime.GraphOperation.GSP_RW, "data")
+                        .addEndpoint(io.telicent.core.runtime.GraphOperation.GRAPHQL, "graphql")
                         .build();
 
-        assertTrue(FMod_DatasetAvailabilityFilter.isReadRequest(request("GET", "/ds/update", null), "/ds", service));
-        assertTrue(FMod_DatasetAvailabilityFilter.isReadRequest(request("HEAD", "/ds/data", null), "/ds", service));
-        assertTrue(FMod_DatasetAvailabilityFilter.isReadRequest(request("POST", "/ds/query", null), "/ds", service));
-        assertTrue(FMod_DatasetAvailabilityFilter.isReadRequest(request("POST", "/$/labels/ds", null), "/ds", service));
-        assertTrue(FMod_DatasetAvailabilityFilter.isReadRequest(
+        assertTrue(DatasetAvailability.isReadRequest(request("GET", "/ds/update", null), "/ds", service));
+        assertTrue(DatasetAvailability.isReadRequest(request("HEAD", "/ds/data", null), "/ds", service));
+        assertTrue(DatasetAvailability.isReadRequest(request("POST", "/ds/query", null), "/ds", service));
+        assertTrue(DatasetAvailability.isReadRequest(request("POST", "/$/labels/ds", null), "/ds", service));
+        assertTrue(DatasetAvailability.isReadRequest(
                 request("POST", "/ds/graphql", "application/json"), "/ds", service));
-        assertTrue(FMod_DatasetAvailabilityFilter.isReadRequest(
+        assertTrue(DatasetAvailability.isReadRequest(
                 request("POST", "/ds", "application/sparql-query; charset=utf-8"), "/ds", service));
         for (String accessPath : new String[] { "query", "triples", "labels" }) {
-            assertTrue(FMod_DatasetAvailabilityFilter.isReadRequest(
+            assertTrue(DatasetAvailability.isReadRequest(
                     request("POST", "/ds/access/" + accessPath, "application/json"), "/ds", service));
             // Classification must not depend on the data service being known
-            assertTrue(FMod_DatasetAvailabilityFilter.isReadRequest(
+            assertTrue(DatasetAvailability.isReadRequest(
                     request("POST", "/ds/access/" + accessPath, "application/json"), "/ds", null));
         }
-        assertFalse(FMod_DatasetAvailabilityFilter.isReadRequest(request("POST", "/ds/access", null), "/ds", service));
-        assertFalse(FMod_DatasetAvailabilityFilter.isReadRequest(request("POST", "/ds/access/", null), "/ds", service));
-        assertFalse(FMod_DatasetAvailabilityFilter.isReadRequest(request("POST", "/ds/access/other", null), "/ds", service));
-        assertFalse(FMod_DatasetAvailabilityFilter.isReadRequest(request("POST", "/ds", "text/turtle"), "/ds", service));
-        assertFalse(FMod_DatasetAvailabilityFilter.isReadRequest(request("POST", "/ds/update", null), "/ds", service));
-        assertFalse(FMod_DatasetAvailabilityFilter.isReadRequest(request("POST", "/ds/data", null), "/ds", service));
-        assertFalse(FMod_DatasetAvailabilityFilter.isReadRequest(request("POST", "/ds/unknown", null), "/ds", service));
-        assertFalse(FMod_DatasetAvailabilityFilter.isReadRequest(request("POST", "/ds/query", null), "/ds", null));
-        assertFalse(FMod_DatasetAvailabilityFilter.isReadRequest(request("PUT", "/ds/data", null), "/ds", service));
-        assertFalse(FMod_DatasetAvailabilityFilter.isReadRequest(request("PATCH", "/ds", null), "/ds", service));
+        assertFalse(DatasetAvailability.isReadRequest(request("POST", "/ds/access", null), "/ds", service));
+        assertFalse(DatasetAvailability.isReadRequest(request("POST", "/ds/access/", null), "/ds", service));
+        assertFalse(DatasetAvailability.isReadRequest(request("POST", "/ds/access/other", null), "/ds", service));
+        assertFalse(DatasetAvailability.isReadRequest(request("POST", "/ds", "text/turtle"), "/ds", service));
+        assertFalse(DatasetAvailability.isReadRequest(request("POST", "/ds/update", null), "/ds", service));
+        assertFalse(DatasetAvailability.isReadRequest(request("POST", "/ds/data", null), "/ds", service));
+        assertFalse(DatasetAvailability.isReadRequest(request("POST", "/ds/unknown", null), "/ds", service));
+        assertFalse(DatasetAvailability.isReadRequest(request("POST", "/ds/query", null), "/ds", null));
+        assertFalse(DatasetAvailability.isReadRequest(request("PUT", "/ds/data", null), "/ds", service));
+        assertFalse(DatasetAvailability.isReadRequest(request("PATCH", "/ds", null), "/ds", service));
     }
 
     private static jakarta.servlet.http.HttpServletRequest request(String method, String uri, String contentType) {
         jakarta.servlet.http.HttpServletRequest request = mock(jakarta.servlet.http.HttpServletRequest.class);
         when(request.getMethod()).thenReturn(method);
         when(request.getRequestURI()).thenReturn(uri);
+        // Root servlet mapping: the routed path is all path info
+        when(request.getServletPath()).thenReturn("");
+        when(request.getPathInfo()).thenReturn(uri);
         when(request.getContentType()).thenReturn(contentType);
         return request;
     }

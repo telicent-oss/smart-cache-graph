@@ -57,7 +57,7 @@ import io.telicent.core.SmartCacheGraph;
 import io.telicent.smart.cache.security.data.labels.DatasetGraphLabelled;
 import io.telicent.servlet.auth.jwt.verifier.aws.AwsConstants;
 import org.apache.jena.Jena;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.apache.jena.http.HttpEnv;
 import org.apache.jena.sparql.core.DatasetGraph;
@@ -304,12 +304,12 @@ class TestJenaMetrics {
 
     @Test
     void server_metrics_reader() throws IOException, InterruptedException {
-        boolean openTelemetryEnabledSetting = FMod_OpenTelemetry.ENABLED;
-        FMod_OpenTelemetry.ENABLED = true;
+        boolean openTelemetryEnabledSetting = GraphTelemetry.ENABLED;
+        GraphTelemetry.ENABLED = true;
         try {
             server_metrics_reader2(DatasetGraphFactory.empty());
         } finally {
-            FMod_OpenTelemetry.ENABLED = openTelemetryEnabledSetting;
+            GraphTelemetry.ENABLED = openTelemetryEnabledSetting;
         }
     }
 
@@ -320,7 +320,7 @@ class TestJenaMetrics {
         JenaMetrics.set(sdk);
         assertEquals(0, reader.collectAllMetrics().size());
 
-        FusekiServer server = SmartCacheGraph.smartCacheGraphBuilder()
+        GraphServer server = SmartCacheGraph.smartCacheGraphBuilder()
                 .port(0)
                 .add("/ds", dsg)
                 .build()
@@ -335,7 +335,7 @@ class TestJenaMetrics {
             HttpEnv.getDftHttpClient().send(request, HttpResponse.BodyHandlers.discarding());
 
             /*
-            attributes={db.name="/ds", db.operation="gsp-rw", db.system="Apache Jena Fuseki", fuseki.endpoint="", fuseki.operation="Graph Store Protocol"}, value=1
+            attributes={db.name="/ds", db.operation="gsp-rw", db.system="Apache Jena SC Graph", fuseki.endpoint="", fuseki.operation="Graph Store Protocol"}, value=1
              */
 
             assertTrue(
@@ -343,8 +343,8 @@ class TestJenaMetrics {
                   .stream()
                   .filter(m -> m.getName().equals("smartcache.graph.requests.good"))
                   .flatMap(m -> m.getLongGaugeData().getPoints().stream())
-                  .filter(d -> d.getAttributes().get(FMod_OpenTelemetry.DB_NAME).equals("/ds") &&
-                               d.getAttributes().get(FMod_OpenTelemetry.DB_OPERATION).equals("gsp-rw"))
+                  .filter(d -> d.getAttributes().get(GraphTelemetry.DB_NAME).equals("/ds") &&
+                               d.getAttributes().get(GraphTelemetry.DB_OPERATION).equals("gsp-rw"))
                   .anyMatch(d -> d.getValue() == 1));
         } finally {
             server.stop();
@@ -360,7 +360,7 @@ class TestJenaMetrics {
         OpenTelemetrySdk sdk = OpenTelemetrySdk.builder().setMeterProvider(track(meterProvider)).build();
         JenaMetrics.set(sdk);
 
-        FusekiServer server = FusekiServer.create()
+        GraphServer server = GraphServer.create()
                 .port(0)
                 .add("/ds", DatasetGraphFactory.empty())
                 .build()
@@ -381,8 +381,8 @@ class TestJenaMetrics {
     @Test
     void name_happyPath() {
         // given
-        String expected = "FMod_OpenTelemetry";
-        FMod_OpenTelemetry fModOpenTelemetry = new FMod_OpenTelemetry();
+        String expected = "GraphTelemetry";
+        GraphTelemetry fModOpenTelemetry = new GraphTelemetry();
         // when
         String actual = fModOpenTelemetry.name();
         // then
@@ -391,8 +391,8 @@ class TestJenaMetrics {
 
     @Test
     void tdb_disk_usage_metric() throws IOException, InterruptedException {
-        boolean openTelemetryEnabledSetting = FMod_OpenTelemetry.ENABLED;
-        FMod_OpenTelemetry.ENABLED = true;
+        boolean openTelemetryEnabledSetting = GraphTelemetry.ENABLED;
+        GraphTelemetry.ENABLED = true;
         DatasetGraph dsg = null;
         try {
             File tempDir = Files.createTempDirectory("tdb2").toFile();
@@ -401,13 +401,13 @@ class TestJenaMetrics {
                 assertTrue(
                         reader.collectAllMetrics()
                               .stream()
-                              .filter(m -> m.getName().equals(FMod_OpenTelemetry.TDB_DISK_USAGE))
+                              .filter(m -> m.getName().equals(GraphTelemetry.TDB_DISK_USAGE))
                               .flatMap(m -> m.getLongGaugeData().getPoints().stream())
-                              .filter(d -> d.getAttributes().get(FMod_OpenTelemetry.DB_NAME).equals("/ds"))
+                              .filter(d -> d.getAttributes().get(GraphTelemetry.DB_NAME).equals("/ds"))
                               .anyMatch(d -> d.getValue() > 0L));
             }
         } finally {
-            FMod_OpenTelemetry.ENABLED = openTelemetryEnabledSetting;
+            GraphTelemetry.ENABLED = openTelemetryEnabledSetting;
 
             if (dsg != null) {
                 dsg.close();
@@ -427,17 +427,17 @@ class TestJenaMetrics {
                 DatasetGraphLabelled.METRIC_LABEL_ADD_ATTEMPTS, 10L,
                 DatasetGraphLabelled.METRIC_LABEL_CACHE_NO_OPS, 4L,
                 DatasetGraphLabelled.METRIC_LABEL_WRITES, 6L));
-        FMod_OpenTelemetry.buildLabelStoreMetrics(JenaMetrics.getMeter("Jena", Jena.VERSION), "/ds", labelsStore);
+        GraphTelemetry.buildLabelStoreMetrics(JenaMetrics.getMeter("Jena", Jena.VERSION), "/ds", labelsStore);
 
         final Attributes expectedAttributes = Attributes.builder()
-                                                  .put(FMod_OpenTelemetry.DB_SYSTEM, "RDF ABAC label store")
+                                                  .put(GraphTelemetry.DB_SYSTEM, "RDF ABAC label store")
                                                   .put(io.opentelemetry.semconv.DbAttributes.DB_SYSTEM_NAME,
                                                        "RDF ABAC label store")
-                                                  .put(FMod_OpenTelemetry.DB_NAME, "/ds")
+                                                  .put(GraphTelemetry.DB_NAME, "/ds")
                                                   .build();
-        assertObservableCounter(reader, FMod_OpenTelemetry.LABEL_ADD_ATTEMPTS, expectedAttributes, 10L);
-        assertObservableCounter(reader, FMod_OpenTelemetry.LABEL_CACHE_NO_OPS, expectedAttributes, 4L);
-        assertObservableCounter(reader, FMod_OpenTelemetry.LABEL_WRITES, expectedAttributes, 6L);
+        assertObservableCounter(reader, GraphTelemetry.LABEL_ADD_ATTEMPTS, expectedAttributes, 10L);
+        assertObservableCounter(reader, GraphTelemetry.LABEL_CACHE_NO_OPS, expectedAttributes, 4L);
+        assertObservableCounter(reader, GraphTelemetry.LABEL_WRITES, expectedAttributes, 6L);
     }
 
     private static void assertObservableCounter(InMemoryMetricReader reader, String name, Attributes attributes,

@@ -26,9 +26,9 @@ import io.telicent.jena.abac.labels.hashing.HasherUtil;
 import io.telicent.jena.abac.labels.store.rocksdb.modern.DictionaryLabelStoreRocksDB;
 import io.telicent.smart.cache.security.data.plugins.rdf.abac.RdfAbacPlugin;
 import io.telicent.smart.cache.storage.BackupConfig;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.DataAccessPointRegistry;
-import org.apache.jena.fuseki.server.DataService;
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphDatasetRegistry;
+import io.telicent.core.runtime.GraphService;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.apache.jena.sparql.core.Quad;
@@ -122,8 +122,8 @@ public final class RestoreWithRocksDbLabelStoreHarness {
 
         writeBackup(store, backupsDir.resolve("1").resolve(DATASET_NAME));
 
-        final var registry = new DataAccessPointRegistry();
-        registry.register(new DataAccessPoint(DAP_NAME, DataService.newBuilder().dataset(dsg).build()));
+        final var registry = new GraphDatasetRegistry();
+        registry.register(new GraphDatasetHandle(DAP_NAME, GraphService.newBuilder().dataset(dsg).build()));
 
         final var service = new DatasetBackupService(registry, new RdfAbacPlugin());
         final ObjectNode result = OBJECT_MAPPER.createObjectNode();

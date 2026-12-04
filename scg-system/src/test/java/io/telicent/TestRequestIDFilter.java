@@ -1,11 +1,27 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent;
 
-import io.telicent.core.FMod_RequestIDFilter;
+import io.telicent.core.RequestIdService;
 import io.telicent.core.SmartCacheGraph;
 import io.telicent.smart.cache.configuration.Configurator;
 import io.telicent.smart.cache.configuration.sources.PropertiesSource;
 import io.telicent.smart.caches.configuration.auth.AuthConstants;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.http.HttpEnv;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.junit.jupiter.api.AfterAll;
@@ -32,7 +48,7 @@ public class TestRequestIDFilter {
     private static final String REQUEST_ID = "Request-ID";
     private static final String EXPECTED_REQUEST_ID = UUID.randomUUID().toString();
 
-    private static FusekiServer server;
+    private static GraphServer server;
     private static URI uri;
 
     @BeforeAll
@@ -145,7 +161,7 @@ public class TestRequestIDFilter {
     void name_happyPath() {
         // given
         String expected = "Request ID Capture ";
-        FMod_RequestIDFilter fModRequestIDFilter = new FMod_RequestIDFilter();
+        RequestIdService fModRequestIDFilter = new RequestIdService();
         // when
         String actual = fModRequestIDFilter.name();
         // then
@@ -157,6 +173,6 @@ public class TestRequestIDFilter {
         // given
         // when
         // then
-        assertFalse(FMod_RequestIDFilter.isNotBlank("  "));
+        assertFalse(RequestIdService.isNotBlank("  "));
     }
 }

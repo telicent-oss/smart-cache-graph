@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
 import io.telicent.smart.cache.configuration.Configurator;
@@ -6,7 +22,7 @@ import io.telicent.smart.caches.configuration.auth.AuthConstants;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.http.HttpEnv;
 import org.apache.jena.system.Txn;
@@ -33,14 +49,14 @@ class TestROCompactionAdmission {
     private final ExecutorService workers = Executors.newCachedThreadPool();
     private final CountDownLatch admitted = new CountDownLatch(1);
     private final CountDownLatch proceed = new CountDownLatch(1);
-    private FusekiServer server;
+    private GraphServer server;
     private DatasetGraphSwitchable dataset;
     private DatasetMaintenanceRegistry.MaintenanceHandle maintenance;
 
     private void start() throws Exception {
         Properties config = new Properties();
         config.setProperty(AuthConstants.ENV_JWKS_URL, AuthConstants.AUTH_DISABLED);
-        config.setProperty(FMod_InitialCompaction.DISABLE_INITIAL_COMPACTION, "true");
+        config.setProperty(CompactionService.DISABLE_INITIAL_COMPACTION, "true");
         Configurator.setSingleSource(new PropertiesSource(config));
         dataset = (DatasetGraphSwitchable) DatabaseMgr.connectDatasetGraph(
                 Files.createTempDirectory("ro-admission").toString());
@@ -71,7 +87,7 @@ class TestROCompactionAdmission {
     }
 
     private CompletableFuture<HttpResponse<String>> get(String path) {
-        return HttpEnv.getDftHttpClient().sendAsync(HttpRequest.newBuilder(URI.create(server.serverURL() + path))
+        return HttpEnv.getDftHttpClient().sendAsync(HttpRequest.newBuilder(URI.create(server.getBaseUri() + "/" + path))
                 .timeout(Duration.ofSeconds(5)).GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 
@@ -115,7 +131,7 @@ class TestROCompactionAdmission {
                          "Requests rejected while switching should be told they can retry almost immediately");
         }
         var updateRequest = HttpRequest.newBuilder(
-                URI.create(server.serverURL() + "ds/update")).timeout(Duration.ofSeconds(5))
+                URI.create(server.getBaseUri() + "/" + "ds/update")).timeout(Duration.ofSeconds(5))
                 .header("Content-Type", "application/sparql-update")
                 .POST(HttpRequest.BodyPublishers.ofString("INSERT DATA { <urn:a> <urn:b> <urn:c> }")).build();
         var update = HttpEnv.getDftHttpClient().sendAsync(updateRequest, HttpResponse.BodyHandlers.ofString());

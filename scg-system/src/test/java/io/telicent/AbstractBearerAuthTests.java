@@ -1,11 +1,27 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent;
 
 import io.jsonwebtoken.Jwts;
 import io.telicent.jena.abac.labels.Labels;
 import org.apache.commons.lang3.Strings;
 import org.apache.jena.atlas.lib.FileOps;
-import org.apache.jena.fuseki.Fuseki;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphLog;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.apache.jena.http.HttpOp;
 import org.apache.jena.sparql.engine.http.QueryExceptionHTTP;
@@ -28,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public abstract class AbstractBearerAuthTests {
     protected static final String DIR = "target/databases";
     private static final String QUERY = "SELECT * {?s ?p ?o}";
-    protected static FusekiServer server;
+    protected static GraphServer server;
     protected static String URL;
 
     protected static void setupFuseki() {
@@ -37,7 +53,7 @@ public abstract class AbstractBearerAuthTests {
         FusekiLogging.setLogging();
         LibTestsSCG.disableInitialCompaction();
         server = launchServer("config-simple-auth.ttl");
-        URL = "http://localhost:" + server.getHttpPort() + "/ds";
+        URL = "http://localhost:" + server.getPort() + "/ds";
     }
 
     protected static void teardownFuseki() {
@@ -73,12 +89,33 @@ public abstract class AbstractBearerAuthTests {
     }
 
 
+    /**
+     * Regression test: an HTML form post is wrapped by the form body filter after authentication, and the secured
+     * dataset must still find the authenticated user through that wrapper (it was denied with 403)
+     */
+    @Test
+    void givenValidToken_whenPostingQueryAsForm_thenSuccess() {
+        // given
+        String validToken = LibTestsSCG.tokenForUser("u1");
+        // when
+        RowSet rowSet = QueryExecHTTPBuilder.service(URL)
+                                            .query(QUERY)
+                                            .sendMode(org.apache.jena.sparql.exec.http.QuerySendMode.asPostForm)
+                                            .httpHeader(LibTestsSCG.tokenHeader(),
+                                                        LibTestsSCG.tokenHeaderValue(validToken))
+                                            .select();
+        // then
+        assertNotNull(rowSet);
+        assertEquals(0, RowSetOps.count(rowSet));
+    }
+
+
     private static String verifyRequestFailure(String token, String header, int expectedStatus) {
         // given
         Throwable actual = null;
         try {
             // when
-            LibTestsSCG.withLevel(Fuseki.actionLog, "ERROR",
+            LibTestsSCG.withLevel(GraphLog.configLog, "ERROR",
                                   () -> QueryExecHTTPBuilder.service(URL)
                                                             .query(QUERY)
                                                             .httpHeader(header, LibTestsSCG.tokenHeaderValue(token))
@@ -183,7 +220,7 @@ public abstract class AbstractBearerAuthTests {
         // Given
 
         // When
-        String result = HttpOp.httpGetString("http://localhost:" + server.getHttpPort() + "/$/ping");
+        String result = HttpOp.httpGetString("http://localhost:" + server.getPort() + "/$/ping");
 
         // Then
         assertNotNull(result);

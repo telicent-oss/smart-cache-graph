@@ -167,29 +167,29 @@ class TestContainerResources {
         SdkMeterProvider provider = SdkMeterProvider.builder().registerMetricReader(reader).build();
         try {
             // When
-            FMod_OpenTelemetry.buildContainerMetrics(provider.get("test"), resources);
+            GraphTelemetry.buildContainerMetrics(provider.get("test"), resources);
             Map<String, MetricData> metrics = reader.collectAllMetrics()
                                                     .stream()
                                                     .collect(Collectors.toMap(MetricData::getName, m -> m));
 
             // Then
-            assertEquals(1030, value(metrics, FMod_OpenTelemetry.CONTAINER_IO_READ));
-            assertEquals(2400, value(metrics, FMod_OpenTelemetry.CONTAINER_IO_WRITE));
-            assertEquals(5337333760L, value(metrics, FMod_OpenTelemetry.CONTAINER_PAGE_CACHE));
-            assertEquals(12288, value(metrics, FMod_OpenTelemetry.CONTAINER_DIRTY));
-            assertEquals(4096, value(metrics, FMod_OpenTelemetry.CONTAINER_WRITEBACK));
-            assertEquals(1184509952L, value(metrics, FMod_OpenTelemetry.CONTAINER_ANON));
-            assertEquals(6775279616L, value(metrics, FMod_OpenTelemetry.CONTAINER_USAGE));
-            assertEquals(264712, value(metrics, FMod_OpenTelemetry.CONTAINER_MAJOR_FAULTS));
-            assertEquals(6744609, value(metrics, FMod_OpenTelemetry.CONTAINER_REFAULTS));
+            assertEquals(1030, value(metrics, GraphTelemetry.CONTAINER_IO_READ));
+            assertEquals(2400, value(metrics, GraphTelemetry.CONTAINER_IO_WRITE));
+            assertEquals(5337333760L, value(metrics, GraphTelemetry.CONTAINER_PAGE_CACHE));
+            assertEquals(12288, value(metrics, GraphTelemetry.CONTAINER_DIRTY));
+            assertEquals(4096, value(metrics, GraphTelemetry.CONTAINER_WRITEBACK));
+            assertEquals(1184509952L, value(metrics, GraphTelemetry.CONTAINER_ANON));
+            assertEquals(6775279616L, value(metrics, GraphTelemetry.CONTAINER_USAGE));
+            assertEquals(264712, value(metrics, GraphTelemetry.CONTAINER_MAJOR_FAULTS));
+            assertEquals(6744609, value(metrics, GraphTelemetry.CONTAINER_REFAULTS));
             // Units drive the exported Prometheus names (e.g. _bytes_total for the I/O counters)
-            assertEquals("bytes", metrics.get(FMod_OpenTelemetry.CONTAINER_IO_WRITE).getUnit());
-            assertEquals("bytes", metrics.get(FMod_OpenTelemetry.CONTAINER_PAGE_CACHE).getUnit());
+            assertEquals("bytes", metrics.get(GraphTelemetry.CONTAINER_IO_WRITE).getUnit());
+            assertEquals("bytes", metrics.get(GraphTelemetry.CONTAINER_PAGE_CACHE).getUnit());
             // Counters are monotonic sums, so Prometheus treats them as counters
-            assertTrue(metrics.get(FMod_OpenTelemetry.CONTAINER_IO_WRITE).getLongSumData().isMonotonic());
+            assertTrue(metrics.get(GraphTelemetry.CONTAINER_IO_WRITE).getLongSumData().isMonotonic());
             // No limit set, so nothing recorded rather than a bogus value
-            assertTrue(metrics.get(FMod_OpenTelemetry.CONTAINER_LIMIT) == null
-                       || metrics.get(FMod_OpenTelemetry.CONTAINER_LIMIT).getLongGaugeData().getPoints().isEmpty());
+            assertTrue(metrics.get(GraphTelemetry.CONTAINER_LIMIT) == null
+                       || metrics.get(GraphTelemetry.CONTAINER_LIMIT).getLongGaugeData().getPoints().isEmpty());
         } finally {
             provider.shutdown().join(10, TimeUnit.SECONDS);
         }
@@ -202,7 +202,7 @@ class TestContainerResources {
         InMemoryMetricReader reader = InMemoryMetricReader.create();
         SdkMeterProvider provider = SdkMeterProvider.builder().registerMetricReader(reader).build();
         try {
-            FMod_OpenTelemetry.buildContainerMetrics(provider.get("test"), resources);
+            GraphTelemetry.buildContainerMetrics(provider.get("test"), resources);
             reader.collectAllMetrics();
 
             // When -- the files change straight away
@@ -212,7 +212,7 @@ class TestContainerResources {
                                                     .collect(Collectors.toMap(MetricData::getName, m -> m));
 
             // Then -- still the cached reading (refreshed at most once a second)
-            assertEquals(2400, value(metrics, FMod_OpenTelemetry.CONTAINER_IO_WRITE));
+            assertEquals(2400, value(metrics, GraphTelemetry.CONTAINER_IO_WRITE));
         } finally {
             provider.shutdown().join(10, TimeUnit.SECONDS);
         }

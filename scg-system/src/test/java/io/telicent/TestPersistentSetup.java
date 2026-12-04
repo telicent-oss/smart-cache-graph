@@ -37,7 +37,7 @@ import io.telicent.smart.cache.sources.memory.SimpleEvent;
 import org.apache.jena.atlas.io.IO;
 import org.apache.jena.atlas.lib.FileOps;
 import org.apache.jena.fuseki.kafka.FKLib;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.apache.jena.kafka.common.FusekiSink;
 import org.apache.jena.riot.Lang;
@@ -118,7 +118,7 @@ public class TestPersistentSetup {
         // Load the attributes: this copy is only used for printing information
         AttributesStore attributeStore = Attributes.readAttributesStore(concatPaths(DIR, "attribute-store.ttl"), null);
 
-        FusekiServer server = MainSmartCacheGraph.build("--port=0", "--config", CONFIG);
+        GraphServer server = MainSmartCacheGraph.build("--port=0", "--config", CONFIG);
 
         // ---- Internal setup
         // -- DatasetGraphABAC and base dataset

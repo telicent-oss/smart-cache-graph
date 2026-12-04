@@ -1,9 +1,25 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
 import io.telicent.smart.cache.configuration.Configurator;
 import io.telicent.smart.cache.configuration.sources.PropertiesSource;
 import io.telicent.smart.caches.configuration.auth.AuthConstants;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.http.HttpEnv;
 import org.apache.jena.system.Txn;
@@ -38,7 +54,7 @@ public class TestROCompactionUnderLoad {
     private static final int TRIPLES = 80_000;
     private static final String COUNT_QUERY = "SELECT (COUNT(*) AS ?n) { ?s ?p ?o }";
 
-    private FusekiServer server;
+    private GraphServer server;
     private ExecutorService pool;
 
     @AfterEach
@@ -50,8 +66,8 @@ public class TestROCompactionUnderLoad {
             server.stop();
         }
         DatasetMaintenanceRegistry.ACTIVE_MAINTENANCE.clear();
-        FMod_InitialCompaction.SIZES.clear();
-        FMod_InitialCompaction.CURRENT_COMPACTIONS.clear();
+        CompactionService.SIZES.clear();
+        CompactionService.CURRENT_COMPACTIONS.clear();
         Configurator.reset();
     }
 
@@ -74,7 +90,7 @@ public class TestROCompactionUnderLoad {
                 }
             });
         }
-        String queryUrl = server.serverURL() + "ds/query?query=" + URLEncoder.encode(COUNT_QUERY, StandardCharsets.UTF_8);
+        String queryUrl = server.getBaseUri() + "/" + "ds/query?query=" + URLEncoder.encode(COUNT_QUERY, StandardCharsets.UTF_8);
         AtomicBoolean stop = new AtomicBoolean();
         CountDownLatch readersRunning = new CountDownLatch(8);
         CountDownLatch answeredDuringCompaction = new CountDownLatch(1);
@@ -127,7 +143,7 @@ public class TestROCompactionUnderLoad {
         HttpResponse<String> compaction;
         try {
             compaction = HttpEnv.getDftHttpClient().sendAsync(
-                    HttpRequest.newBuilder(URI.create(server.serverURL() + "$/compact/ds"))
+                    HttpRequest.newBuilder(URI.create(server.getBaseUri() + "/" + "$/compact/ds"))
                                .POST(HttpRequest.BodyPublishers.noBody())
                                .build(), HttpResponse.BodyHandlers.ofString()).get(90, TimeUnit.SECONDS);
         } finally {

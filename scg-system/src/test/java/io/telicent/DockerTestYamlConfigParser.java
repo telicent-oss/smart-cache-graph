@@ -24,7 +24,7 @@ import org.apache.jena.atlas.io.IO;
 import org.apache.jena.atlas.lib.FileOps;
 import org.apache.jena.datatypes.xsd.XSDDatatype;
 import org.apache.jena.fuseki.kafka.FKLib;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.apache.jena.http.HttpOp;
 import org.apache.jena.query.Query;
@@ -59,7 +59,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class DockerTestYamlConfigParser {
 
     private static final String DIR = "src/test/files";
-    private FusekiServer server;
+    private GraphServer server;
     private static KafkaTestCluster KAFKA = new BasicKafkaTestCluster();
 
     private static final String serviceName = "/ds";
@@ -217,7 +217,7 @@ class DockerTestYamlConfigParser {
         FKLib.sendFiles(producerProps(), TOPIC, List.of("src/test/files/yaml/data-no-labels.trig"));
         server.start();
         try {
-            String URL = "http://localhost:"+server.getHttpPort()+"/ds";
+            String URL = "http://localhost:"+server.getPort()+"/ds";
             RowSet rowSet = QueryExecHTTP.service(URL).query("SELECT (count(*) AS ?C) {?s ?p ?o}").select();
             int count = ((Number)rowSet.next().get("C").getLiteralValue()).intValue();
             Assertions.assertEquals(6, count);
@@ -267,13 +267,13 @@ class DockerTestYamlConfigParser {
         assertEquals(expectedResponse, actualResponse);
     }
 
-    private static void load(FusekiServer server) {
+    private static void load(GraphServer server) {
         String URL = "http://localhost:" + server.getPort() + serviceName;
         String uploadURL = URL + "/upload";
         load(uploadURL, DIR + "/yaml/data-and-labels.trig");
     }
 
-    private static RowSetRewindable query(FusekiServer server, String user) {
+    private static RowSetRewindable query(GraphServer server, String user) {
         String URL = "http://localhost:" + server.getPort() + serviceName;
         return query(URL, user);
     }

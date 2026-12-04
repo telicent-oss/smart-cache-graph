@@ -28,9 +28,9 @@ import io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin;
 import io.telicent.smart.cache.security.data.plugins.rdf.abac.RdfAbacPlugin;
 import io.telicent.smart.cache.storage.RestoreConfig;
 import io.telicent.smart.cache.storage.RestoreStatus;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.DataAccessPointRegistry;
-import org.apache.jena.fuseki.server.DataService;
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphDatasetRegistry;
+import io.telicent.core.runtime.GraphService;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.query.ReadWrite;
 import org.apache.jena.sparql.core.DatasetGraph;
@@ -260,9 +260,9 @@ class TestRestoreWithRocksDbLabelStore {
     // Helpers
     // -----------------------------------------------------------------------------------
 
-    private DataAccessPointRegistry registryFor(DatasetGraphABAC dataset) {
-        final var registry = mock(DataAccessPointRegistry.class);
-        final var dap = new DataAccessPoint(DAP_NAME, DataService.newBuilder().dataset(dataset).build());
+    private GraphDatasetRegistry registryFor(DatasetGraphABAC dataset) {
+        final var registry = mock(GraphDatasetRegistry.class);
+        final var dap = new GraphDatasetHandle(DAP_NAME, GraphService.newBuilder().dataset(dataset).build());
         when(registry.get(DAP_NAME)).thenReturn(dap);
         when(registry.accessPoints()).thenReturn(List.of(dap));
         return registry;

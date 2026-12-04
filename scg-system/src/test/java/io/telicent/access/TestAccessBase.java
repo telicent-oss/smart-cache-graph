@@ -1,10 +1,26 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.access;
 
 import io.telicent.LibTestsSCG;
 import io.telicent.jena.abac.fuseki.SysFusekiABAC;
 import io.telicent.jena.abac.labels.Labels;
 import io.telicent.smart.cache.configuration.Configurator;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -33,7 +49,7 @@ public class TestAccessBase {
     protected static final String SERVICE_NAME_1 = "ds1";
     protected static final String SERVICE_NAME_2 = "ds2";
 
-    protected FusekiServer server;
+    protected GraphServer server;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -78,8 +94,8 @@ public class TestAccessBase {
      * Calls the upload endpoint passing in two distinct datasets for two different service endpoints
      */
     protected void loadData() {
-        LibTestsSCG.uploadFile(server.serverURL() + SERVICE_NAME_1 + "/upload", DIR + "/access-query-data-labelled-ds1.trig");
-        LibTestsSCG.uploadFile(server.serverURL() + SERVICE_NAME_2 + "/upload", DIR + "/access-query-data-labelled-ds2.trig");
+        LibTestsSCG.uploadFile(server.getBaseUri() + "/" + SERVICE_NAME_1 + "/upload", DIR + "/access-query-data-labelled-ds1.trig");
+        LibTestsSCG.uploadFile(server.getBaseUri() + "/" + SERVICE_NAME_2 + "/upload", DIR + "/access-query-data-labelled-ds2.trig");
     }
 
     protected String callServiceEndpoint(final String requestBody, final String user, final String serviceName, final String endpoint) throws Exception {
@@ -87,7 +103,7 @@ public class TestAccessBase {
     }
 
     protected String callServiceEndpoint(final String requestBody, final String user, final String serviceName, final String endpoint, final String queryParams) throws Exception {
-        final String accessQueryUrl = server.serverURL() + serviceName + endpoint + queryParams;
+        final String accessQueryUrl = server.getBaseUri() + "/" + serviceName + endpoint + queryParams;
         final String bearerToken = LibTestsSCG.tokenForUser(user, serviceName);
         final HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(accessQueryUrl))

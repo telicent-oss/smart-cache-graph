@@ -1,17 +1,32 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core.auth;
 
 import io.telicent.core.CQRS;
-import io.telicent.jena.graphql.fuseki.SysGraphQL;
+
 import io.telicent.servlet.auth.jwt.PathExclusion;
-import io.telicent.smart.cache.security.data.plugins.DataSecurityPluginLoader;
 import io.telicent.smart.caches.configuration.auth.policy.Policy;
 import io.telicent.smart.caches.configuration.auth.policy.TelicentPermissions;
 import io.telicent.smart.caches.configuration.auth.policy.TelicentRoles;
 import org.apache.commons.lang3.Strings;
-import org.apache.jena.fuseki.Fuseki;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.Endpoint;
-import org.apache.jena.fuseki.server.Operation;
+import io.telicent.core.runtime.GraphLog;
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphEndpoint;
+import io.telicent.core.runtime.GraphOperation;
 
 import java.util.HashSet;
 import java.util.Map;
@@ -52,32 +67,31 @@ public class SCG_AuthPolicy {
     public static final Policy BACKUP_DELETE = Policy.requireAll(PERMISSIONS, TelicentPermissions.Backup.DELETE);
 
     /**
-     * Known Fuseki operations (either Core, or from Telicent modules) that are read-only operations
+     * Known SC Graph operations (either Core, or from Telicent modules) that are read-only operations
      */
     //@formatter:off
-    public static final Set<Operation> READ_OPERATIONS;
+    public static final Set<GraphOperation> READ_OPERATIONS;
     static {
-        Set<Operation> ops = new HashSet<>(Set.of(Operation.Query,
-                   Operation.GSP_R,
-                   Operation.PREFIXES_R,
-                   Operation.Shacl,
-                   SysGraphQL.OP_GRAPHQL));
-        ops.addAll(DataSecurityPluginLoader.load().getReadOperations());
+        Set<GraphOperation> ops = new HashSet<>(Set.of(GraphOperation.Query,
+                   GraphOperation.GSP_R,
+                   GraphOperation.GSP_Direct_R,
+                   GraphOperation.PREFIXES_R,
+                   GraphOperation.Shacl,
+                   GraphOperation.GRAPHQL));
         READ_OPERATIONS = Set.copyOf(ops);
     }
     //@formatter:on
     /**
-     * Known Fuseki operations (either Core, or from Telicent modules) that are read/write operations
+     * Known SC Graph operations (either Core, or from Telicent modules) that are read/write operations
      */
     //@formatter:off
-    public static final Set<Operation> READ_WRITE_OPERATIONS;
+    public static final Set<GraphOperation> READ_WRITE_OPERATIONS;
     static {
-        Set<Operation> ops = new HashSet<>(Set.of(Operation.Update,
-                   Operation.GSP_RW,
-                   Operation.Upload,
-                   Operation.Patch,
+        Set<GraphOperation> ops = new HashSet<>(Set.of(GraphOperation.Update,
+                   GraphOperation.GSP_RW,
+                   GraphOperation.Upload,
+                   GraphOperation.Patch,
                    CQRS.Vocab.operationUpdateCQRS));
-        ops.addAll(DataSecurityPluginLoader.load().getReadWriteOperations());
         READ_WRITE_OPERATIONS = Set.copyOf(ops);
     }
     //@formatter:on
@@ -95,11 +109,11 @@ public class SCG_AuthPolicy {
      * @param policies Policies to populate
      * @param dap      Data Access Point
      */
-    public static void addDatasetRolesPolicy(Map<PathExclusion, Policy> policies, DataAccessPoint dap) {
+    public static void addDatasetRolesPolicy(Map<PathExclusion, Policy> policies, GraphDatasetHandle dap) {
         // Auto-generate policies based on configured endpoint operations
         addPolicies(policies, dap, SCG_AuthPolicy::rolesPolicyForOperation);
 
-        // Also add policy for the custom /<dataset>/access/* endpoints FMod_AccessQuery adds
+        // Also add policy for the custom /<dataset>/access/* endpoints AccessEndpoints adds
         addPolicy(policies, getPathPrefix(dap) + "access/*", DEFAULT_ROLES);
 
         // Labels Query - /$/labels/<dataset>
@@ -112,9 +126,12 @@ public class SCG_AuthPolicy {
         addPolicy(policies, COMPACTION_JOBS_PATH + datasetName, ADMIN_ROLES);
         addPolicy(policies, COMPACTION_JOBS_PATH + datasetName + "/*", ADMIN_ROLES);
 
-        // Fuseki will also capture requests to the root dataset path and try to dynamically route them based on the
+        // SC Graph will also capture requests to the root dataset path and try to dynamically route them based on the
         // request method and body, allow this provided users have the default roles
         addPolicy(policies, "/" + datasetName, DEFAULT_ROLES);
+        if(dap.getDataService().getOperations().contains(GraphOperation.GSP_Direct_R)) {
+            addPolicy(policies, getPathPrefix(dap)+"*", DEFAULT_ROLES);
+        }
     }
 
     /**
@@ -124,13 +141,13 @@ public class SCG_AuthPolicy {
      * @param policies Policies to populate
      * @param dap      Data Access Point
      */
-    public static void addDatasetPermissionsPolicy(Map<PathExclusion, Policy> policies, DataAccessPoint dap) {
+    public static void addDatasetPermissionsPolicy(Map<PathExclusion, Policy> policies, GraphDatasetHandle dap) {
         // Auto-generate policies based on configured endpoint operations
         addPolicies(policies, dap, SCG_AuthPolicy::permissionsPolicyForOperation);
 
         String datasetName = Strings.CI.removeStart(dap.getName(), "/");
 
-        // Also add policy for the custom /<dataset>/access/* endpoints FMod_AccessQuery adds
+        // Also add policy for the custom /<dataset>/access/* endpoints AccessEndpoints adds
         addPolicy(policies, getPathPrefix(dap) + "access/*", readPermissions(datasetName));
 
         // Labels Query - /$/labels/<dataset>
@@ -147,21 +164,29 @@ public class SCG_AuthPolicy {
         addOrUpdatePolicy(policies, "/$/compaction/jobs/all", compactPolicy);
         addOrUpdatePolicy(policies, "/$/compaction/jobs/all/*", compactPolicy);
 
-        // Fuseki will also capture requests to the root dataset path and try to dynamically route them based on the
+        // SC Graph will also capture requests to the root dataset path and try to dynamically route them based on the
         // request method and body, since we won't know what kind of request is arriving in advance have to enforce both
         // read and write permissions for this
         addPolicy(policies, "/" + datasetName, readWritePermissions(datasetName));
+        // Direct graph names may have arbitrary suffixes. Keep this fallback after the fixed endpoint policies.
+        if(dap.getDataService().getOperations().contains(GraphOperation.GSP_Direct_R)) {
+            addPolicy(policies, getPathPrefix(dap)+"*", readPermissions(datasetName));
+        }
     }
 
-    private static void addPolicies(Map<PathExclusion, Policy> policies, DataAccessPoint dap,
+    private static void addPolicies(Map<PathExclusion, Policy> policies, GraphDatasetHandle dap,
                                     PolicyGenerator generator) {
         String pathPrefix = getPathPrefix(dap);
-        for (Endpoint endpoint : dap.getDataService().getEndpoints()) {
-            Operation op = endpoint.getOperation();
+        for (GraphEndpoint endpoint : dap.getDataService().getEndpoints()) {
+            GraphOperation op = endpoint.getOperation();
             String epName = endpoint.getName();
             Policy policy = null;
             if (op != null) {
                 policy = generator.generate(dap.getName(), op, epName);
+            }
+            if(policy==null && dap.getDataService().getOperations().contains(GraphOperation.GSP_Direct_R)) {
+                // An unknown configured operation must not inherit the direct-read wildcard policy.
+                policy=Policy.DENY_ALL;
             }
 
             if (policy != null) {
@@ -170,7 +195,7 @@ public class SCG_AuthPolicy {
         }
     }
 
-    private static String getPathPrefix(DataAccessPoint dap) {
+    private static String getPathPrefix(GraphDatasetHandle dap) {
         String datasetName = dap.getName();
         StringBuilder prefix = new StringBuilder();
         if (!Strings.CI.startsWith(datasetName, "/")) {
@@ -220,7 +245,7 @@ public class SCG_AuthPolicy {
     private static void addPolicy(Map<PathExclusion, Policy> policies, String pathPattern, Policy policy) {
         PathExclusion key = new PathExclusion(pathPattern);
         policies.put(key, policy);
-        Fuseki.configLog.info("Added {} policy for {}: {}", policy.source(), key.getPattern(), policy);
+        GraphLog.configLog.info("Added {} policy for {}: {}", policy.source(), key.getPattern(), policy);
     }
 
     /**
@@ -236,7 +261,7 @@ public class SCG_AuthPolicy {
         if (existing != null) {
             Policy updated = Policy.combine(existing, policy);
             policies.put(key, updated);
-            Fuseki.configLog.info("Updated {} policy for {}: {}", policy.source(), key.getPattern(), policy);
+            GraphLog.configLog.info("Updated {} policy for {}: {}", policy.source(), key.getPattern(), policy);
         } else {
             addPolicy(policies, pathPattern, policy);
         }
@@ -251,22 +276,22 @@ public class SCG_AuthPolicy {
          * Generates a policy
          *
          * @param datasetName  Dataset name
-         * @param operation    Operation
-         * @param endpointName Endpoint name
+         * @param operation    GraphOperation
+         * @param endpointName GraphEndpoint name
          * @return Policy
          */
-        Policy generate(String datasetName, Operation operation, String endpointName);
+        Policy generate(String datasetName, GraphOperation operation, String endpointName);
     }
 
     /**
      * Gets the roles policy for a given operation
      *
      * @param datasetName  Dataset name
-     * @param op           Operation
-     * @param endpointName Endpoint name
+     * @param op           GraphOperation
+     * @param endpointName GraphEndpoint name
      * @return Roles policy
      */
-    static Policy rolesPolicyForOperation(String datasetName, Operation op, String endpointName) {
+    static Policy rolesPolicyForOperation(String datasetName, GraphOperation op, String endpointName) {
         // If a known read-only or read/write operation then return default roles policy
         if (READ_OPERATIONS.contains(op) || READ_WRITE_OPERATIONS.contains(op)) {
             return DEFAULT_ROLES;
@@ -306,11 +331,11 @@ public class SCG_AuthPolicy {
      * Gets the permissions policy for a given operation
      *
      * @param datasetName  Dataset name
-     * @param op           Operation
-     * @param endpointName Endpoint name
+     * @param op           GraphOperation
+     * @param endpointName GraphEndpoint name
      * @return Permissions policy
      */
-    static Policy permissionsPolicyForOperation(String datasetName, Operation op, String endpointName) {
+    static Policy permissionsPolicyForOperation(String datasetName, GraphOperation op, String endpointName) {
         if (READ_OPERATIONS.contains(op)) {
             return readPermissions(datasetName);
         } else if (READ_WRITE_OPERATIONS.contains(op)) {

@@ -21,7 +21,7 @@ import java.util.Properties;
 
 import io.jsonwebtoken.JwtBuilder;
 import io.jsonwebtoken.Jwts;
-import io.telicent.core.FMod_InitialCompaction;
+import io.telicent.core.CompactionService;
 import io.telicent.jena.abac.labels.Labels;
 import io.telicent.servlet.auth.jwt.JwtHttpConstants;
 import io.telicent.servlet.auth.jwt.verifier.aws.AwsConstants;
@@ -35,7 +35,7 @@ import org.apache.jena.sparql.exec.http.DSP;
 import org.apache.jena.sparql.exec.http.QueryExecHTTPBuilder;
 import org.slf4j.Logger;
 
-import static io.telicent.backup.FMod_BackupData.ENABLE_BACKUPS;
+import static io.telicent.backup.BackupEndpoints.ENABLE_BACKUPS;
 
 public class LibTestsSCG {
 
@@ -208,7 +208,7 @@ public class LibTestsSCG {
 
     public static void disableInitialCompaction() {
         Properties properties = new Properties();
-        properties.put(FMod_InitialCompaction.DISABLE_INITIAL_COMPACTION, "true");
+        properties.put(CompactionService.DISABLE_INITIAL_COMPACTION, "true");
         Configurator.addSource(new PropertiesSource(properties));
     }
 

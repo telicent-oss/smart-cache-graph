@@ -1,7 +1,6 @@
 #!/bin/bash
 
 # Consolidated script for building and running Docker containers for Smart Cache Graph
-# Pass in "alpine" as a parameter to create the Alpine image
 
 # Acquire the current directory in case we are running from project root or the local directory
 CURRENT_DIR=$(dirname $0)
@@ -12,46 +11,25 @@ function get_version() {
   echo "$version"
 }
 
-# Fetch the project and Fuseki versions
+# Fetch the project version
 PROJECT_VERSION=$(get_version project.version)
-FUSEKI_SERVER_VERSION=$(get_version dependency.fuseki-server)
-
-# Check if versions were successfully extracted
-if [[ -z "$PROJECT_VERSION" || -z "$FUSEKI_SERVER_VERSION" ]]; then
+if [[ -z "$PROJECT_VERSION" ]]; then
     echo "Error: Could not extract version information from POM file"
     exit 1
 fi
 
-# Find the relevant Fuseki JAR file from the ./target/dependency directory
-FUSEKI_JAR=$(find ${CURRENT_DIR}/target/dependency -name "jena-fuseki-main-${FUSEKI_SERVER_VERSION}.jar" | head -n 1)
-
-# Check if the specific version was found, otherwise find any available jena-fuseki-main JAR
-if [[ -z "$FUSEKI_JAR" ]]; then
-    FUSEKI_JAR=$(find ${CURRENT_DIR}/target/dependency -name "jena-fuseki-main-*.jar" | head -n 1)
-fi
-
-# Check if a JAR file was found
-if [[ -z "$FUSEKI_JAR" ]]; then
-    echo "Error: Could not find jena-fuseki-main JAR file in ./target/dependency"
+# The image is assembled from scg-docker/target, so build the project first (mvn install -DskipTests)
+if [[ ! -d "${CURRENT_DIR}/target/dependency" ]]; then
+    echo "Error: ${CURRENT_DIR}/target/dependency not found, build the project first"
     exit 1
 fi
-# Extract the JAR file name
-FUSEKI_JAR_NAME=$(basename "$FUSEKI_JAR")
 
-# Select the Dockerfile to use (default or alpine)
-DOCKERFILE="Dockerfile"
 IMAGE_TAG="smart-cache-graph:${PROJECT_VERSION}"
-if [[ "$1" == "alpine" ]]; then
-    DOCKERFILE="Dockerfile.alpine"
-    IMAGE_TAG="smart-cache-graph:${PROJECT_VERSION}-alpine"
-    shift # Remove the 'alpine' argument from the $@
-fi
 
 # Build the Docker image
-docker build --build-arg FUSEKI_JAR="${FUSEKI_JAR_NAME}" \
-             --build-arg PROJECT_VERSION="${PROJECT_VERSION}" \
+docker build --build-arg PROJECT_VERSION="${PROJECT_VERSION}" \
              --no-cache \
-             -t $IMAGE_TAG -f ${CURRENT_DIR}/${DOCKERFILE} ${CURRENT_DIR}/..
+             -t $IMAGE_TAG -f ${CURRENT_DIR}/Dockerfile ${CURRENT_DIR}/..
 
 # Remove any existing container with the same name
 EXISTING_CONTAINER=$(docker ps -a -q -f name=smart-cache-graph-container)

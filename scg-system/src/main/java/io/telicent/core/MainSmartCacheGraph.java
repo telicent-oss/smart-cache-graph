@@ -15,75 +15,31 @@
  */
 
 package io.telicent.core;
-
-import java.util.List;
-
-import org.apache.jena.fuseki.Fuseki;
-import org.apache.jena.fuseki.main.FusekiServer;
-import org.apache.jena.fuseki.system.FusekiLogging;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.sys.JenaSystem;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-public class MainSmartCacheGraph {
-
-    public static final Logger LOG = LoggerFactory.getLogger(MainSmartCacheGraph.class);
-
-    static {
-        JenaSystem.init();
-    }
-
-    /*
-    To test with Open Telemetry metrics you'll need to adjust the run configuration for this class to attach the Java
-    Agent to the launched JVM by adding the following argument:
-
-    -javaagent:$MODULE_DIR$/target/agents/opentelemetry-javaagent.jar
-
-    Note that the pom.xml for this module ensures that the Java Agent is copied to the above path during builds.
-
-    You will also want to set all the following environment variables:
-
-    FUSEKI_FMOD_OTEL to true to enable the OTel module
-    OTEL_SERVICE_NAME to give the application a human-readable name e.g. Smart Cache Graph
-    OTEL_METRICS_EXPORTER to otlp to export to a local OTel Collector on the default port, or none to disable traces
-    OTEL_TRACES_EXPORTER to otlp to export to a local OTel Collector on the default port, or none to disable traces
-    OTEL_METRICS_INTERVAL to the desired export interval in milliseconds
+/** Production entrypoint. Jena owns graph execution; Core owns HTTP. */
+public final class MainSmartCacheGraph {
+    private MainSmartCacheGraph() {}
+    /**
+     * Sends java.util.logging, which Grizzly and Jersey use, to SLF4J, so their messages follow the Logback configuration
+     * and format instead of going to stderr in JUL's own format.
      */
-
-    public static void main(String... args) {
-        buildAndRun(args);
-
+    static void routeJavaUtilLogging() {
+        if(!org.slf4j.bridge.SLF4JBridgeHandler.isInstalled()) {
+            org.slf4j.bridge.SLF4JBridgeHandler.removeHandlersForRootLogger();
+            org.slf4j.bridge.SLF4JBridgeHandler.install();
         }
-
-    public static FusekiServer buildAndRun(String... args) {
-        FusekiServer server = build(args);
+    }
+    public static GraphServer build(String... args) { JenaSystem.init(); return SmartCacheGraph.construct(args); }
+    public static GraphServer buildAndRun(String... args) { return build(args).start(); }
+    public static void main(String... args) throws InterruptedException {
+        routeJavaUtilLogging();
+        GraphServer server=build(args);
+        // Registered before starting: startup (compaction, lifecycle catch-up) can take a long time, and a SIGTERM
+        // during it must still stop the services in order rather than exit underneath them.
+        Runtime.getRuntime().addShutdownHook(new Thread(server::stop,"sc-graph-shutdown"));
         server.start();
-        return server;
-    }
-
-    public static FusekiServer build(String... args) {
-        JenaSystem.init();
-        FusekiLogging.markInitialized(true);
-        LOG.info("Smart Cache Graph: Args: {}", List.of(args));
-        LOG.info("Smart Cache Graph ({})", SmartCacheGraph.VERSION);
-        LOG.info("Apache Jena Fuseki ({})", Fuseki.VERSION);
-        String userAttributeStore = urlUserAttributeStore();
-        if ( userAttributeStore == null )
-            LOG.warn("No ENV_USER_ATTRIBUTES_URL setting");
-        else
-            LOG.info("User attribute store: {}", userAttributeStore);
-
-        // SmartCacheGraph.construct does the work of building a configured server.
-        return SmartCacheGraph.construct(args);
-    }
-
-    private static String ENV_USER_ATTRIBUTES_URL = "USER_ATTRIBUTES_URL";
-    private static String PROPERTY_USER_ATTRIBUTES_URL = "USER_ATTRIBUTES_URL";
-
-    private static String urlUserAttributeStore() {
-        String s1 = System.getenv().get(ENV_USER_ATTRIBUTES_URL);
-        if ( s1 != null )
-            return s1;
-        return System.getProperty(PROPERTY_USER_ATTRIBUTES_URL);
+        if(server.isStopping()) return;
+        new java.util.concurrent.CountDownLatch(1).await();
     }
 }

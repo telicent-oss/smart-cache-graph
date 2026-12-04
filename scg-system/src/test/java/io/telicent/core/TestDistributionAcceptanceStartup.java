@@ -26,10 +26,10 @@ import io.telicent.smart.cache.projectors.SinkException;
 import io.telicent.smart.cache.sources.Header;
 import io.telicent.smart.cache.sources.TelicentHeaders;
 import io.telicent.smart.cache.sources.memory.SimpleEvent;
-import org.apache.jena.fuseki.kafka.FKS;
-import org.apache.jena.fuseki.kafka.FKRegistry;
-import org.apache.jena.fuseki.main.FusekiServer;
-import org.apache.jena.fuseki.main.sys.FusekiModules;
+import io.telicent.core.runtime.KafkaRuntime;
+import io.telicent.core.runtime.KafkaConnectorRegistry;
+import io.telicent.core.runtime.GraphServer;
+import java.util.List;
 import org.apache.jena.kafka.JenaKafkaException;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.ModelFactory;
@@ -76,10 +76,10 @@ class TestDistributionAcceptanceStartup {
 
     private void configure(boolean lifecycleEnabled) {
         Properties config = new Properties();
-        config.setProperty(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, "true");
+        config.setProperty(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, "true");
         config.setProperty(DISTRIBUTION_LIFECYCLE_ENABLED, Boolean.toString(lifecycleEnabled));
         config.setProperty(DISTRIBUTION_LIFECYCLE_STATE_FILE, directory.resolve("state.json").toString());
-        config.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_BOOTSTRAP_SERVERS, "test:9092");
+        config.setProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_BOOTSTRAP_SERVERS, "test:9092");
         config.setProperty(DISTRIBUTION_LIFECYCLE_STARTUP_TIMEOUT, "PT2S");
         Configurator.setSingleSource(new PropertiesSource(config));
     }
@@ -96,8 +96,8 @@ class TestDistributionAcceptanceStartup {
         return ModelFactory.createDefaultModel().read(new StringReader(ttl.toString()), null, "TTL");
     }
 
-    private static FMod_DistributionLifecycle readyLifecycle(DistributionLifecycleStateStore store) {
-        var lifecycle = mock(FMod_DistributionLifecycle.class);
+    private static DistributionLifecycleService readyLifecycle(DistributionLifecycleStateStore store) {
+        var lifecycle = mock(DistributionLifecycleService.class);
         when(lifecycle.startupInitiated()).thenReturn(true);
         when(lifecycle.awaitIngestStateStore()).thenReturn(store);
         return lifecycle;
@@ -112,9 +112,9 @@ class TestDistributionAcceptanceStartup {
         CountDownLatch retryEntered = new CountDownLatch(1);
         CountDownLatch caughtUp = new CountDownLatch(1);
         AtomicInteger attempts = new AtomicInteger();
-        var lifecycle = new FMod_DistributionLifecycle() {
+        var lifecycle = new DistributionLifecycleService() {
             @Override
-            DistributionLifecycleTracker createTracker(FusekiServer server, String bootstrap, Properties properties,
+            DistributionLifecycleTracker createTracker(GraphServer server, String bootstrap, Properties properties,
                     String app, String topic, String dlq, String group, String stateFile) {
                 if (attempts.incrementAndGet() == 1) {
                     throw new IllegalStateException("cannot make up to date decisions about distribution lifecycle");
@@ -130,15 +130,15 @@ class TestDistributionAcceptanceStartup {
             }
         };
         AtomicBoolean connectorsStarted = new AtomicBoolean();
-        var kafka = new FMod_FusekiKafkaSCG(lifecycle) {
+        var kafka = new GraphIngestionService(lifecycle) {
             @Override
-            protected void startKafkaConnectors(FusekiServer server) {
+            protected void startKafkaConnectors(GraphServer server) {
                 connectorsStarted.set(true);
             }
         };
-        var server = mock(FusekiServer.class);
+        var server = mock(GraphServer.class);
 
-        // Fuseki order: every module's serverBeforeStarting(), the Kafka module first as in SmartCacheGraph.modules()
+        // GraphLog order: every module's serverBeforeStarting(), the Kafka module first as in SmartCacheGraph.modules()
         kafka.serverBeforeStarting(server);
         lifecycle.serverBeforeStarting(server);
         assertFalse(connectorsStarted.get(), "Gated connectors must not start in serverBeforeStarting()");
@@ -180,21 +180,21 @@ class TestDistributionAcceptanceStartup {
     @Test
     void trackerFailureLeavesServerRunningButUnready() {
         configure(true);
-        var lifecycle = new FMod_DistributionLifecycle() {
+        var lifecycle = new DistributionLifecycleService() {
             @Override
-            DistributionLifecycleTracker createTracker(FusekiServer server, String bootstrap, Properties properties,
+            DistributionLifecycleTracker createTracker(GraphServer server, String bootstrap, Properties properties,
                     String app, String topic, String dlq, String group, String stateFile) {
                 throw new IllegalStateException("Invalid lifecycle configuration");
             }
         };
         AtomicBoolean connectorsStarted = new AtomicBoolean();
-        var kafka = new FMod_FusekiKafkaSCG(lifecycle) {
+        var kafka = new GraphIngestionService(lifecycle) {
             @Override
-            protected void startKafkaConnectors(FusekiServer server) {
+            protected void startKafkaConnectors(GraphServer server) {
                 connectorsStarted.set(true);
             }
         };
-        var server = mock(FusekiServer.class);
+        var server = mock(GraphServer.class);
         try {
             kafka.serverBeforeStarting(server);
             lifecycle.serverBeforeStarting(server);
@@ -211,15 +211,17 @@ class TestDistributionAcceptanceStartup {
     @Test
     void unregisteredLifecycleModuleFailsStartupInsteadOfWaitingForever() {
         configure(true);
-        var lifecycle = new FMod_DistributionLifecycle();
-        var kafka = new FMod_FusekiKafkaSCG(lifecycle);
-        var server = mock(FusekiServer.class);
+        var lifecycle = new DistributionLifecycleService();
+        var kafka = new GraphIngestionService(lifecycle);
+        var server = mock(GraphServer.class);
         try {
             kafka.serverBeforeStarting(server);
             // lifecycle.serverBeforeStarting() deliberately not called: the module was never registered
             var error = assertThrows(IllegalStateException.class, () -> kafka.serverAfterStarting(server));
-            assertTrue(error.getMessage().contains("FMod_DistributionLifecycle"));
-            verify(server).stop();
+            assertTrue(error.getMessage().contains("DistributionLifecycleService"));
+            // The failure propagates and GraphServer.start() stops the server and fails; stopping here would make
+            // start() treat it as a shutdown and exit 0 (see TestIngestStartupFailure)
+            verify(server, never()).stop();
         } finally {
             kafka.serverStopped(server);
             lifecycle.serverStopped(server);
@@ -228,9 +230,9 @@ class TestDistributionAcceptanceStartup {
 
     @Test
     void shutdownReleasesStartupWaiter() {
-        var lifecycle = new FMod_DistributionLifecycle();
+        var lifecycle = new DistributionLifecycleService();
         var waiting = CompletableFuture.supplyAsync(lifecycle::awaitIngestStateStore);
-        lifecycle.serverStopped(mock(FusekiServer.class));
+        lifecycle.serverStopped(mock(GraphServer.class));
         var error = assertThrows(ExecutionException.class, () -> waiting.get(1, TimeUnit.SECONDS));
         assertInstanceOf(IllegalStateException.class, error.getCause());
     }
@@ -242,9 +244,9 @@ class TestDistributionAcceptanceStartup {
         var tracker = mock(DistributionLifecycleTracker.class);
         when(tracker.getStateStore()).thenReturn(store);
         CountDownLatch entered = new CountDownLatch(1);
-        var lifecycle = new FMod_DistributionLifecycle() {
+        var lifecycle = new DistributionLifecycleService() {
             @Override
-            DistributionLifecycleTracker createTracker(FusekiServer server, String bootstrap, Properties properties,
+            DistributionLifecycleTracker createTracker(GraphServer server, String bootstrap, Properties properties,
                     String app, String topic, String dlq, String group, String stateFile) {
                 entered.countDown();
                 try {
@@ -255,7 +257,7 @@ class TestDistributionAcceptanceStartup {
                 return tracker;
             }
         };
-        var server = mock(FusekiServer.class);
+        var server = mock(GraphServer.class);
         lifecycle.serverBeforeStarting(server);
         try {
             assertTrue(entered.await(2, TimeUnit.SECONDS));
@@ -272,12 +274,12 @@ class TestDistributionAcceptanceStartup {
         Properties config = new Properties();
         config.setProperty(DISTRIBUTION_LIFECYCLE_STARTUP_TIMEOUT, "PT0.001S");
         Configurator.setSingleSource(new PropertiesSource(config));
-        var lifecycle = new FMod_DistributionLifecycle();
+        var lifecycle = new DistributionLifecycleService();
         var waiting = CompletableFuture.supplyAsync(lifecycle::awaitIngestStateStore);
         try {
             assertThrows(TimeoutException.class, () -> waiting.get(50, TimeUnit.MILLISECONDS));
         } finally {
-            lifecycle.serverStopped(mock(FusekiServer.class));
+            lifecycle.serverStopped(mock(GraphServer.class));
         }
         assertThrows(ExecutionException.class, () -> waiting.get(1, TimeUnit.SECONDS));
     }
@@ -287,9 +289,9 @@ class TestDistributionAcceptanceStartup {
         configure(true);
         CountDownLatch trackerEntered = new CountDownLatch(1);
         AtomicBoolean connectorsStarted = new AtomicBoolean();
-        var lifecycle = new FMod_DistributionLifecycle() {
+        var lifecycle = new DistributionLifecycleService() {
             @Override
-            DistributionLifecycleTracker createTracker(FusekiServer server, String bootstrap, Properties properties,
+            DistributionLifecycleTracker createTracker(GraphServer server, String bootstrap, Properties properties,
                     String app, String topic, String dlq, String group, String stateFile) {
                 trackerEntered.countDown();
                 try {
@@ -302,24 +304,24 @@ class TestDistributionAcceptanceStartup {
             }
         };
         CountDownLatch httpUp = new CountDownLatch(1);
-        var kafka = new FMod_FusekiKafkaSCG(lifecycle) {
+        var kafka = new GraphIngestionService(lifecycle) {
             @Override
-            public void serverAfterStarting(FusekiServer server) {
-                // Fuseki only calls this once Jetty is serving HTTP
+            public void serverAfterStarting(GraphServer server) {
+                // GraphLog only calls this once Jetty is serving HTTP
                 httpUp.countDown();
                 super.serverAfterStarting(server);
             }
 
             @Override
-            protected void startKafkaConnectors(FusekiServer server) {
+            protected void startKafkaConnectors(GraphServer server) {
                 connectorsStarted.set(true);
             }
         };
         // Same module order as SmartCacheGraph.modules(): Kafka before lifecycle
-        var server = FusekiServer.create().port(0).add("/dataset", DatasetGraphFactory.createTxnMem())
-                                 .fusekiModules(FusekiModules.create(kafka, lifecycle)).build();
+        var server = GraphServer.create().port(0).add("/dataset", DatasetGraphFactory.createTxnMem())
+                                 .services(List.of(kafka, lifecycle)).build();
         // start() blocks in serverAfterStarting() until catch-up, so run it as MainSmartCacheGraph would
-        CompletableFuture<FusekiServer> starting = CompletableFuture.supplyAsync(server::start);
+        CompletableFuture<GraphServer> starting = CompletableFuture.supplyAsync(server::start);
         try {
             assertTrue(trackerEntered.await(2, TimeUnit.SECONDS));
             assertTrue(httpUp.await(2, TimeUnit.SECONDS));
@@ -340,17 +342,18 @@ class TestDistributionAcceptanceStartup {
     }
 
     @Test
-    void ungatedConnectorsStartInServerBeforeStarting() {
+    void ungatedConnectorsStartInServerAfterStarting() {
+        // After HTTP is up and after the startup compaction registered ahead of the ingestion service
         configure(false);
-        var kafka = new FMod_FusekiKafkaSCG(mock(FMod_DistributionLifecycle.class));
-        var server = mock(FusekiServer.class);
+        var kafka = new GraphIngestionService(mock(DistributionLifecycleService.class));
+        var server = mock(GraphServer.class);
         var model = connectorConfig("group-a");
-        try (var fks = mockStatic(FKS.class)) {
-            kafka.prepare(FusekiServer.create(), Set.of(), model);
+        try (var fks = mockStatic(KafkaRuntime.class)) {
+            kafka.prepare(GraphServer.create(), Set.of(), model);
             kafka.serverBeforeStarting(server);
-            fks.verify(() -> FKS.addConnectorToServer(any(), eq(server), any(), any()), times(1));
+            fks.verifyNoInteractions();
             kafka.serverAfterStarting(server);
-            fks.verify(() -> FKS.addConnectorToServer(any(), any(), any(), any()), times(1));
+            fks.verify(() -> KafkaRuntime.addConnectorToServer(any(), eq(server), any(), any()), times(1));
         } finally {
             kafka.serverStopped(server);
             model.close();
@@ -360,16 +363,16 @@ class TestDistributionAcceptanceStartup {
     @Test
     void gatedConnectorsStartInServerAfterStartingFromParentsPreparedConnectors() {
         configure(true);
-        var kafka = new FMod_FusekiKafkaSCG(readyLifecycle(mock(DistributionLifecycleStateStore.class)));
-        var server = mock(FusekiServer.class);
+        var kafka = new GraphIngestionService(readyLifecycle(mock(DistributionLifecycleStateStore.class)));
+        var server = mock(GraphServer.class);
         var model = connectorConfig("group-a");
-        try (var fks = mockStatic(FKS.class)) {
-            kafka.prepare(FusekiServer.create(), Set.of(), model);
+        try (var fks = mockStatic(KafkaRuntime.class)) {
+            kafka.prepare(GraphServer.create(), Set.of(), model);
             kafka.serverBeforeStarting(server);
             fks.verifyNoInteractions();
             // Same thread as prepare(), so the parent's per-thread connector list is still populated
             kafka.serverAfterStarting(server);
-            fks.verify(() -> FKS.addConnectorToServer(any(), eq(server), any(), any()), times(1));
+            fks.verify(() -> KafkaRuntime.addConnectorToServer(any(), eq(server), any(), any()), times(1));
         } finally {
             kafka.serverStopped(server);
             model.close();
@@ -380,20 +383,16 @@ class TestDistributionAcceptanceStartup {
     @ValueSource(booleans = { false, true })
     void duplicateConsumerGroupsFailStartup(boolean lifecycleEnabled) {
         configure(lifecycleEnabled);
-        var kafka = new FMod_FusekiKafkaSCG(readyLifecycle(mock(DistributionLifecycleStateStore.class)));
-        var server = mock(FusekiServer.class);
+        var kafka = new GraphIngestionService(readyLifecycle(mock(DistributionLifecycleStateStore.class)));
+        var server = mock(GraphServer.class);
         var model = connectorConfig("duplicate-group", "duplicate-group");
-        try (var ignored = mockStatic(FKS.class)) {
-            kafka.prepare(FusekiServer.create(), Set.of(), model);
-            JenaKafkaException error;
-            if (lifecycleEnabled) {
-                kafka.serverBeforeStarting(server);
-                error = assertThrows(JenaKafkaException.class, () -> kafka.serverAfterStarting(server));
-                // HTTP is already up at this point, so the module stops the server rather than leave it half started
-                verify(server).stop();
-            } else {
-                error = assertThrows(JenaKafkaException.class, () -> kafka.serverBeforeStarting(server));
-            }
+        try (var ignored = mockStatic(KafkaRuntime.class)) {
+            kafka.prepare(GraphServer.create(), Set.of(), model);
+            kafka.serverBeforeStarting(server);
+            JenaKafkaException error = assertThrows(JenaKafkaException.class, () -> kafka.serverAfterStarting(server));
+            // HTTP is already up, but the module leaves stopping it to GraphServer.start(), which then fails startup
+            // (a stop() here would make start() return normally, exit status 0; see TestIngestStartupFailure)
+            verify(server, never()).stop();
             assertTrue(error.getMessage().contains("duplicate-group"));
         } finally {
             kafka.serverStopped(server);
@@ -404,11 +403,11 @@ class TestDistributionAcceptanceStartup {
     @Test
     void trackerUsingDefaultStateFileStillControlsReadiness() {
         Properties config = new Properties();
-        config.setProperty(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, "true");
+        config.setProperty(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, "true");
         config.setProperty(DISTRIBUTION_LIFECYCLE_ENABLED, "true");
         Configurator.setSingleSource(new PropertiesSource(config));
-        var lifecycle = new FMod_DistributionLifecycle();
-        var server = mock(FusekiServer.class);
+        var lifecycle = new DistributionLifecycleService();
+        var server = mock(GraphServer.class);
         try {
             // No bootstrap servers: the tracker fails, even though no explicit state-file path was supplied.
             lifecycle.serverBeforeStarting(server);
@@ -425,12 +424,13 @@ class TestDistributionAcceptanceStartup {
         String distribution = "http://example/distribution";
         Files.writeString(directory.resolve("state.json"),
                           "{\"distributions\":{\"" + distribution + "\":\"Active\"}}");
-        var kafka = new FMod_FusekiKafkaSCG();
-        var server = mock(FusekiServer.class);
-        var registry = FKRegistry.get();
+        var kafka = new GraphIngestionService();
+        var server = mock(GraphServer.class);
+        var registry = KafkaConnectorRegistry.get();
         var model = connectorConfig("external-store-group");
-        try (var ignored = mockStatic(FKS.class)) {
-            kafka.prepare(FusekiServer.create(), Set.of(), model);
+        try (var ignored = mockStatic(KafkaRuntime.class)) {
+            ignored.when(() -> KafkaRuntime.resetPollThreads(any())).thenReturn(true);
+            kafka.prepare(GraphServer.create(), Set.of(), model);
             var connector = registry.getConnectorDescriptor("topic-0");
             try (var sink = kafka.getSinkBuilder().apply(DatasetGraphFactory.createTxnMem());
                  var otherSink = kafka.getSinkBuilder().apply(DatasetGraphFactory.createTxnMem())) {
@@ -439,8 +439,8 @@ class TestDistributionAcceptanceStartup {
                         RdfPayload.of(DatasetGraphFactory.create()));
                 assertDoesNotThrow(() -> sink.send(event), "The store must remain open while sinks are active");
                 if (parentShutdownFails) {
-                    try (var mockedRegistry = mockStatic(FKRegistry.class)) {
-                        mockedRegistry.when(FKRegistry::get).thenThrow(new IllegalStateException("Parent shutdown failed"));
+                    try (var mockedRegistry = mockStatic(KafkaConnectorRegistry.class)) {
+                        mockedRegistry.when(KafkaConnectorRegistry::get).thenThrow(new IllegalStateException("Parent shutdown failed"));
                         var error = assertThrows(IllegalStateException.class, () -> kafka.serverStopped(server));
                         assertEquals("Parent shutdown failed", error.getMessage());
                     }
@@ -453,6 +453,36 @@ class TestDistributionAcceptanceStartup {
                              assertThrows(IllegalStateException.class, () -> otherSink.send(event)).getMessage());
                 assertThrows(IllegalStateException.class, kafka::getSinkBuilder,
                              "A stopped module must not reopen the external store");
+            } finally {
+                registry.unregister(connector.getTopics(), connector);
+            }
+        } finally {
+            model.close();
+        }
+    }
+
+    @Test
+    void ingestThreadsThatDoNotStopKeepTheirDatasetsAndStateStoreOpen() throws Exception {
+        configure(false);
+        String distribution = "http://example/distribution";
+        Files.writeString(directory.resolve("state.json"),
+                          "{\"distributions\":{\"" + distribution + "\":\"Active\"}}");
+        var kafka = new GraphIngestionService();
+        var server = mock(GraphServer.class);
+        var registry = KafkaConnectorRegistry.get();
+        var model = connectorConfig("stuck-group");
+        try (var runtime = mockStatic(KafkaRuntime.class)) {
+            runtime.when(() -> KafkaRuntime.resetPollThreads(any())).thenReturn(false);
+            kafka.prepare(GraphServer.create(), Set.of(), model);
+            var connector = registry.getConnectorDescriptor("topic-0");
+            try (var sink = kafka.getSinkBuilder().apply(DatasetGraphFactory.createTxnMem())) {
+                var event = new SimpleEvent<Bytes, RdfPayload>(
+                        List.of(new Header(TelicentHeaders.DISTRIBUTION_ID, distribution)), null,
+                        RdfPayload.of(DatasetGraphFactory.create()));
+                kafka.serverStopped(server);
+                verify(server).leaveDatasetsOpen(eq(List.of(connector.getDatasetName())), any());
+                // A polling thread still running can still filter events through the store
+                assertDoesNotThrow(() -> sink.send(event));
             } finally {
                 registry.unregister(connector.getTopics(), connector);
             }

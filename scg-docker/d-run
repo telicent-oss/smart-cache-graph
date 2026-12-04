@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 ## Run the smart-cache-graph container locally.
-## This needs a pass the Fuseki main command line into the container.
+## Pass the Graph server command line into the container.
 ## e.g.
 ##   d-run --mem /ds
 ##   d-run --conf config/config-replay-plain.ttl

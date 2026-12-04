@@ -19,11 +19,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.telicent.smart.cache.sources.kafka.KafkaEventSource;
-import org.apache.jena.fuseki.kafka.FKRegistry;
-import org.apache.jena.fuseki.kafka.FKS;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.DataService;
-import org.apache.jena.fuseki.server.Endpoint;
+import io.telicent.core.runtime.KafkaConnectorRegistry;
+import io.telicent.core.runtime.KafkaRuntime;
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphService;
+import io.telicent.core.runtime.GraphEndpoint;
 import org.apache.jena.kafka.KConnectorDesc;
 import org.apache.jena.kafka.common.FusekiOffsetStore;
 import org.junit.jupiter.api.AfterEach;
@@ -48,22 +48,22 @@ import static org.mockito.Mockito.*;
 
 public class TestFusekiKafkaSCG {
 
-    FMod_FusekiKafkaSCG cut = new FMod_FusekiKafkaSCG();
+    GraphIngestionService cut = new GraphIngestionService();
 
     private final List<Map.Entry<List<String>, KConnectorDesc>> registrations = new ArrayList<>();
 
     /**
-     * Registers a connector with Fuseki Kafka's registry, as Fuseki Kafka does when it starts a connector
+     * Registers a connector with SC Graph Kafka's registry, as SC Graph Kafka does when it starts a connector
      */
     private void register(KConnectorDesc connector, String... topics) {
         List<String> topicList = topics.length > 0 ? List.of(topics) : List.of("topic-" + registrations.size());
-        FKRegistry.get().register(topicList, connector);
+        KafkaConnectorRegistry.get().register(topicList, connector);
         registrations.add(Map.entry(topicList, connector));
     }
 
     @AfterEach
     public void unregisterConnectors() {
-        registrations.forEach(r -> FKRegistry.get().unregister(r.getKey(), r.getValue()));
+        registrations.forEach(r -> KafkaConnectorRegistry.get().unregister(r.getKey(), r.getValue()));
         registrations.clear();
     }
 
@@ -71,8 +71,8 @@ public class TestFusekiKafkaSCG {
     public void test_backupKafka_emptyConnectors() {
         // given
         String dataset = "missing dataset";
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
         when(mockDataService.getEndpoints()).thenReturn(List.of());
         when(mockDataAccessPoint.getName()).thenReturn(dataset);
@@ -91,12 +91,12 @@ public class TestFusekiKafkaSCG {
     public void test_backupKafka_noMatches() {
         // given
         String dataset = "missing dataset";
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
-        Endpoint mockEndpoint = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint = mock(GraphEndpoint.class);
         when(mockEndpoint.getName()).thenReturn("cantmatch");
-        Endpoint mockEndpoint2 = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint2 = mock(GraphEndpoint.class);
         when(mockEndpoint2.getName()).thenReturn("wontmatch");
         when(mockDataService.getEndpoints()).thenReturn(List.of(mockEndpoint, mockEndpoint2));
         when(mockDataAccessPoint.getName()).thenReturn(dataset);
@@ -144,10 +144,10 @@ public class TestFusekiKafkaSCG {
 
         register(mockDesc);
 
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
-        Endpoint mockEndpoint = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint = mock(GraphEndpoint.class);
         when(mockEndpoint.getName()).thenReturn("sendkafka");
         when(mockDataService.getEndpoints()).thenReturn(List.of(mockEndpoint));
         when(mockDataAccessPoint.getName()).thenReturn("/matchingdataset");
@@ -218,14 +218,14 @@ public class TestFusekiKafkaSCG {
         register(mockDesc2);
 
         String dataset = "/matchingdataset";
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
-        Endpoint mockEndpoint = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint = mock(GraphEndpoint.class);
         when(mockEndpoint.getName()).thenReturn("upload");
-        Endpoint mockEndpoint2 = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint2 = mock(GraphEndpoint.class);
         when(mockEndpoint2.getName()).thenReturn("missing");
-        Endpoint mockEndpoint3 = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint3 = mock(GraphEndpoint.class);
         when(mockEndpoint3.getName()).thenReturn("different_upload");
         when(mockDataService.getEndpoints()).thenReturn(List.of(mockEndpoint, mockEndpoint2, mockEndpoint3));
         when(mockDataAccessPoint.getName()).thenReturn(dataset);
@@ -259,8 +259,8 @@ public class TestFusekiKafkaSCG {
     public void test_restoreKafka_emptyConnectors() {
         // given
         String dataset = "missing dataset";
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
         when(mockDataService.getEndpoints()).thenReturn(List.of());
         when(mockDataAccessPoint.getName()).thenReturn(dataset);
@@ -279,12 +279,12 @@ public class TestFusekiKafkaSCG {
     public void test_restoreKafka_noMatches() {
         // given
         String dataset = "missing dataset";
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
-        Endpoint mockEndpoint = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint = mock(GraphEndpoint.class);
         when(mockEndpoint.getName()).thenReturn("wontmatch");
-        Endpoint mockEndpoint2 = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint2 = mock(GraphEndpoint.class);
         when(mockEndpoint2.getName()).thenReturn("cantmatch");
         when(mockDataService.getEndpoints()).thenReturn(List.of(mockEndpoint, mockEndpoint2));
         when(mockDataAccessPoint.getName()).thenReturn(dataset);
@@ -314,8 +314,8 @@ public class TestFusekiKafkaSCG {
 
         register(mockDesc);
 
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
         when(mockDataService.getEndpoints()).thenReturn(List.of());
         when(mockDataAccessPoint.getName()).thenReturn(dataset);
@@ -367,10 +367,10 @@ public class TestFusekiKafkaSCG {
 
         register(mockDesc);
 
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
-        Endpoint mockEndpoint = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint = mock(GraphEndpoint.class);
         when(mockEndpoint.getName()).thenReturn("upload");
         when(mockDataService.getEndpoints()).thenReturn(List.of(mockEndpoint));
         when(mockDataAccessPoint.getName()).thenReturn("/matchingdataset");
@@ -416,10 +416,10 @@ public class TestFusekiKafkaSCG {
 
         register(mockDesc);
 
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
-        Endpoint mockEndpoint = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint = mock(GraphEndpoint.class);
         when(mockEndpoint.getName()).thenReturn("upload");
         when(mockDataService.getEndpoints()).thenReturn(List.of(mockEndpoint));
         when(mockDataAccessPoint.getName()).thenReturn("/matchingdataset");
@@ -483,14 +483,14 @@ public class TestFusekiKafkaSCG {
         register(mockDesc);
         register(mockDesc2);
 
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
-        Endpoint mockEndpoint = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint = mock(GraphEndpoint.class);
         when(mockEndpoint.getName()).thenReturn("upload");
-        Endpoint mockEndpoint2 = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint2 = mock(GraphEndpoint.class);
         when(mockEndpoint2.getName()).thenReturn("different_upload");
-        Endpoint mockEndpoint3 = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint3 = mock(GraphEndpoint.class);
         when(mockEndpoint3.getName()).thenReturn("no match");
         when(mockDataService.getEndpoints()).thenReturn(List.of(mockEndpoint, mockEndpoint2, mockEndpoint3));
         when(mockDataAccessPoint.getName()).thenReturn("/matchingdataset");
@@ -550,14 +550,14 @@ public class TestFusekiKafkaSCG {
         register(mockDesc);
         register(mockDesc2);
 
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
-        Endpoint mockEndpoint = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint = mock(GraphEndpoint.class);
         when(mockEndpoint.getName()).thenReturn("upload");
-        Endpoint mockEndpoint2 = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint2 = mock(GraphEndpoint.class);
         when(mockEndpoint2.getName()).thenReturn("different_upload");
-        Endpoint mockEndpoint3 = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint3 = mock(GraphEndpoint.class);
         when(mockEndpoint3.getName()).thenReturn("no match");
         when(mockDataService.getEndpoints()).thenReturn(List.of(mockEndpoint, mockEndpoint2, mockEndpoint3));
         when(mockDataAccessPoint.getName()).thenReturn("/matchingdataset");
@@ -597,10 +597,10 @@ public class TestFusekiKafkaSCG {
         when(mockDesc.getDatasetName()).thenReturn("/matchingdataset/upload");
         register(mockDesc, "topic-a", "topic-b");
 
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
-        Endpoint mockEndpoint = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint = mock(GraphEndpoint.class);
         when(mockEndpoint.getName()).thenReturn("upload");
         when(mockDataService.getEndpoints()).thenReturn(List.of(mockEndpoint));
         when(mockDataAccessPoint.getName()).thenReturn("/matchingdataset");
@@ -620,10 +620,10 @@ public class TestFusekiKafkaSCG {
         when(mockDesc.getDatasetName()).thenReturn("/otherdataset/upload");
         register(mockDesc);
 
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
-        Endpoint mockEndpoint = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint = mock(GraphEndpoint.class);
         when(mockEndpoint.getName()).thenReturn("upload");
         when(mockDataService.getEndpoints()).thenReturn(List.of(mockEndpoint));
         when(mockDataAccessPoint.getName()).thenReturn("/matchingdataset");
@@ -657,22 +657,22 @@ public class TestFusekiKafkaSCG {
         when(mockDesc.getConsumerGroupId()).thenReturn("group");
         register(mockDesc);
 
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
-        DataService mockDataService = mock(DataService.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        GraphService mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
-        Endpoint mockEndpoint = mock(Endpoint.class);
+        GraphEndpoint mockEndpoint = mock(GraphEndpoint.class);
         when(mockEndpoint.getName()).thenReturn("upload");
         when(mockDataService.getEndpoints()).thenReturn(List.of(mockEndpoint));
         when(mockDataAccessPoint.getName()).thenReturn("/matchingdataset");
 
-        try (MockedStatic<FKS> fks = mockStatic(FKS.class)) {
+        try (MockedStatic<KafkaRuntime> fks = mockStatic(KafkaRuntime.class)) {
             // when
             ObjectNode node = OBJECT_MAPPER.createObjectNode();
             cut.restoreKafka(mockDataAccessPoint, tempDir.toString(), node);
 
             // then
-            fks.verify(() -> FKS.restoreOffsetForDataset(eq("/matchingdataset/upload"), any()), times(1));
-            fks.verify(() -> FKS.restoreOffsetForDataset(eq("/matchingdataset"), any()), never());
+            fks.verify(() -> KafkaRuntime.restoreOffsetForDataset(eq("/matchingdataset/upload"), any()), times(1));
+            fks.verify(() -> KafkaRuntime.restoreOffsetForDataset(eq("/matchingdataset"), any()), never());
             assertTrue(node.get("/matchingdataset").get(0).get("success").asBoolean());
         }
     }

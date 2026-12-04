@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -5,7 +21,7 @@ import io.telicent.LibTestsSCG;
 import io.telicent.smart.cache.configuration.Configurator;
 import io.telicent.smart.cache.configuration.sources.PropertiesSource;
 import io.telicent.smart.caches.configuration.auth.AuthConstants;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.http.HttpEnv;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -26,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TestVersionInfoServlet {
 
     private static final String DATASET_NAME = "/ds";
-    private FusekiServer server;
+    private GraphServer server;
 
     @AfterEach
     void cleanup() {
@@ -72,7 +88,7 @@ class TestVersionInfoServlet {
 
     private HttpResponse<String> getVersionInfo() throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder()
-                                         .uri(URI.create(server.serverURL() + "version-info"))
+                                         .uri(URI.create(server.getBaseUri() + "/" + "version-info"))
                                          .GET()
                                          .build();
         return HttpEnv.getDftHttpClient().send(request, HttpResponse.BodyHandlers.ofString());

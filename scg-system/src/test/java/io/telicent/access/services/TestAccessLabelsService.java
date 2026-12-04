@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.access.services;
 
 import io.jsonwebtoken.Jws;
@@ -19,8 +35,8 @@ import io.telicent.smart.caches.configuration.auth.UserInfo;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.apache.jena.fuseki.servlets.HttpAction;
-import org.apache.jena.fuseki.system.ActionCategory;
+import io.telicent.core.runtime.GraphRequest;
+
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.kafka.FusekiKafka;
@@ -109,7 +125,7 @@ public class TestAccessLabelsService {
     /**
      * As {@link #createService()} with a public quad in the graph of each of an Active, a Withdrawn, a Registered and
      * an unknown (not in the state file) distribution, and the distribution lifecycle filter installed as
-     * {@code FMod_DistributionLifecycle} does when routing to named graphs. Only Active distributions are visible, the
+     * {@code DistributionLifecycleService} does when routing to named graphs. Only Active distributions are visible, the
      * default graph isn't subject to the lifecycle.
      */
     private AccessLabelsService createLifecycleService() throws IOException {
@@ -154,14 +170,14 @@ public class TestAccessLabelsService {
     }
 
     @SuppressWarnings("unchecked")
-    private static HttpAction actionFor(String user) {
+    private static GraphRequest actionFor(String user) {
         final AuthenticatedHttpServletRequest request = mock(AuthenticatedHttpServletRequest.class);
         when(request.getServletContext()).thenReturn(mock(ServletContext.class));
         when(request.getRemoteUser()).thenReturn(user);
         when(request.getVerifiedJwt()).thenReturn(mock(Jws.class));
         when(request.getAttribute(UserInfo.class.getCanonicalName())).thenReturn(
                 UserInfo.builder().sub(user).attributes(Map.of()).build());
-        return new HttpAction(1L, FusekiKafka.LOG, ActionCategory.ACTION, request, mock(HttpServletResponse.class));
+        return new GraphRequest(1L, FusekiKafka.LOG, request, mock(HttpServletResponse.class));
     }
 
     private static List<QuadLabels> getLabels(AccessLabelsService service, String user, Node graph, Node object) {
@@ -280,8 +296,8 @@ public class TestAccessLabelsService {
         final HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getServletContext()).thenReturn(mock(ServletContext.class));
         when(request.getRemoteUser()).thenReturn(SECRET_USER);
-        final HttpAction action =
-                new HttpAction(1L, FusekiKafka.LOG, ActionCategory.ACTION, request, mock(HttpServletResponse.class));
+        final GraphRequest action =
+                new GraphRequest(1L, FusekiKafka.LOG, request, mock(HttpServletResponse.class));
 
         assertTrue(createService().getLabels(action, List.of(Quad.create(Node.ANY, Node.ANY, Node.ANY, Node.ANY)))
                                   .isEmpty());

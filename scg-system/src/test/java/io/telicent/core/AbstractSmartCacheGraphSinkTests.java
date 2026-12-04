@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
 import io.telicent.LibTestsSCG;
@@ -26,9 +42,9 @@ import io.telicent.smart.cache.sources.EventHeader;
 import io.telicent.smart.cache.sources.Header;
 import io.telicent.smart.cache.sources.TelicentHeaders;
 import io.telicent.smart.cache.sources.memory.SimpleEvent;
-import org.apache.jena.fuseki.main.FusekiServer;
-import org.apache.jena.fuseki.server.DataService;
-import org.apache.jena.fuseki.server.Operation;
+import io.telicent.core.runtime.GraphServer;
+import io.telicent.core.runtime.GraphService;
+import io.telicent.core.runtime.GraphOperation;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.kafka.FusekiKafka;
@@ -86,16 +102,16 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     private static final String queryUnion = "SELECT * { GRAPH <urn:x-arq:UnionGraph> { ?s ?p ?o } }";
     // How long to wait for a distribution lifecycle state change to become visible through the query endpoint
     private static final long LIFECYCLE_POLL_TIMEOUT_MS = 10_000L;
-    // Fuseki service name. ABAC Dataset.
+    // GraphLog service name. ABAC Dataset.
     private static final String dsName = "/ds";
-    // Fuseki service name. Access to the non-ABAC storage database for test inspection.
+    // GraphLog service name. Access to the non-ABAC storage database for test inspection.
     private static final String dsBase = "/base";
 
     static {
         FusekiLogging.setLogging();
     }
 
-    private static DatasetGraphABAC getDatasetABAC(FusekiServer server) {
+    private static DatasetGraphABAC getDatasetABAC(GraphServer server) {
         return (DatasetGraphABAC) server.getDataAccessPointRegistry().get(dsName).getDataService().getDataset();
     }
 
@@ -154,7 +170,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_load_good_ttl_1() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
                     sendEvent(dsg, proc, """
@@ -172,7 +188,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_load_good_ttl_3() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
                     sendEvent(dsg, proc, """
@@ -190,7 +206,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_load_good_ttl_4() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
                     sendEvent(dsg, proc, """
@@ -208,7 +224,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_load_good_nq_1() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
                     sendEvent(dsg, proc, """
@@ -225,7 +241,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_load_good_nq_2() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
                     sendEvent(dsg, proc, """
@@ -241,7 +257,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_load_bad_1() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     LibTestsSCG.withLevel(FusekiKafka.LOG, "FATAL", () -> {
                         checkDatasetSize(dsgBase, 0);
@@ -270,7 +286,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_patch_1_add2() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
                     sendEvent(dsg, proc, """
@@ -293,7 +309,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_patch_2_add1_add1() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
                     sendEvent(dsg, proc, """
@@ -321,7 +337,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_patch_3_add2_delete1() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
                     sendEvent(dsg, proc, """
@@ -351,7 +367,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_patch_4_add_no_label() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URLauthz = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
                     sendEvent(dsg, proc, """
@@ -374,7 +390,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_patch_5_quad() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URLauthz = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
 
@@ -401,7 +417,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_patch_6_bad_patch() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URLauthz = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
                     LibTestsSCG.withLevel(FusekiKafka.LOG, "FATAL", () -> {
@@ -419,7 +435,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_load_good_differentDSG_noSecurityApplied() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
                     String messageBody = """
@@ -448,7 +464,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_load_good_patch_differentDSG_noLabel() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     checkDatasetSize(dsgBase, 0);
                     sendEvent(dsg, proc, """
@@ -529,7 +545,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
         String previousInterval = System.getProperty("DISTRIBUTION_UNREGISTERED_GRACE_CHECK_INTERVAL");
         String previousRouteToNamedGraphs = System.getProperty("ROUTE_TO_NAMED_GRAPHS");
         String previousStateFile = System.getProperty(DISTRIBUTION_LIFECYCLE_STATE_FILE);
-        String previousAppId = System.getProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_APP_ID);
+        String previousAppId = System.getProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_APP_ID);
         try {
             Configurator.addSource(SystemPropertiesSource.INSTANCE);
             System.setProperty("DISTRIBUTION_LIFECYCLE_ENABLED", "false");
@@ -539,9 +555,9 @@ public abstract class AbstractSmartCacheGraphSinkTests {
             System.setProperty("ROUTE_TO_NAMED_GRAPHS", "true");
             System.setProperty(DISTRIBUTION_LIFECYCLE_STATE_FILE, stateFile.toString());
             if (applicationId != null) {
-                System.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_APP_ID, applicationId);
+                System.setProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_APP_ID, applicationId);
             } else {
-                System.clearProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_APP_ID);
+                System.clearProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_APP_ID);
             }
             action.run();
         } finally {
@@ -551,7 +567,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
             restoreProperty("DISTRIBUTION_UNREGISTERED_GRACE_CHECK_INTERVAL", previousInterval);
             restoreProperty("ROUTE_TO_NAMED_GRAPHS", previousRouteToNamedGraphs);
             restoreProperty(DISTRIBUTION_LIFECYCLE_STATE_FILE, previousStateFile);
-            restoreProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_APP_ID, previousAppId);
+            restoreProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_APP_ID, previousAppId);
             Files.deleteIfExists(stateFile);
         }
     }
@@ -584,7 +600,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     }
 
     private void runTestProcessorSCGWithAuth(TestAction execTestAction) {
-        // Set up a DatasetGraphABAC in a Fuseki/SCG
+        // Set up a DatasetGraphABAC in a GraphLog/SCG
         DatasetGraph dsgBase = createBaseDataset();
         LabelsStore labelsStore = createLabelsStore();
         AttributesStoreModifiable attributesStore = new AttributesStoreLocal();
@@ -596,7 +612,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
         DatasetGraphABAC dsgz = ABAC.authzDataset(dsgBase, AEX.strALLOW,   // API access label
                                                   labelsStore, SysABAC.denyLabel,    // Dataset data label default.
                                                   attributesStore);
-        DataService dataSrv = DataService.newBuilder(dsgz).addEndpoint(Operation.Query).build();
+        GraphService dataSrv = GraphService.newBuilder(dsgz).addEndpoint(GraphOperation.Query).build();
         runTestProcessorWithGivenDSGAndService(execTestAction, dsgBase, dsgz, dataSrv);
     }
 
@@ -609,13 +625,13 @@ public abstract class AbstractSmartCacheGraphSinkTests {
 
     private void runTestProcessorSCGWithGivenDSG(TestAction execTestAction, DatasetGraph dsg) {
         DatasetGraph dsgBase = createBaseDataset();
-        DataService dataSrv = DataService.newBuilder(dsg).addEndpoint(Operation.Query).build();
+        GraphService dataSrv = GraphService.newBuilder(dsg).addEndpoint(GraphOperation.Query).build();
         runTestProcessorWithGivenDSGAndService(execTestAction, dsgBase, dsg, dataSrv);
     }
 
     private void runTestProcessorWithGivenDSGAndService(TestAction execTestAction, DatasetGraph dsgBase,
-                                                        DatasetGraph dsg, DataService dataSrv) {
-        FusekiServer server = SmartCacheGraph.serverBuilder().port(0).add(dsName, dataSrv).add(dsBase, dsgBase).build();
+                                                        DatasetGraph dsg, GraphService dataSrv) {
+        GraphServer server = SmartCacheGraph.serverBuilder().port(0).add(dsName, dataSrv).add(dsBase, dsgBase).build();
         server.start();
         try {
             if (dsg instanceof DatasetGraphABAC abac) {
@@ -673,9 +689,9 @@ public abstract class AbstractSmartCacheGraphSinkTests {
         if (datasetConfigurer != null) {
             datasetConfigurer.configure(dsgz);
         }
-        DataService dataSrv = DataService.newBuilder(dsgz).addEndpoint(Operation.Query).build();
+        GraphService dataSrv = GraphService.newBuilder(dsgz).addEndpoint(GraphOperation.Query).build();
 
-        FusekiServer server = SmartCacheGraph.serverBuilder().port(0).add(dsName, dataSrv).add(dsBase, dsgBase).build();
+        GraphServer server = SmartCacheGraph.serverBuilder().port(0).add(dsName, dataSrv).add(dsBase, dsgBase).build();
         server.start();
         try {
             try (Sink<Event<Bytes, RdfPayload>> sink = createNamedGraphSink(dsgz)) {
@@ -692,7 +708,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
 
     private Sink<Event<Bytes, RdfPayload>> createNamedGraphSink(DatasetGraphABAC dataset) {
         if (Configurator.get(DISTRIBUTION_LIFECYCLE_STATE_FILE) != null) {
-            return new FMod_FusekiKafkaSCG().getSinkBuilder().apply(dataset);
+            return new GraphIngestionService().getSinkBuilder().apply(dataset);
         }
         return new SmartCacheGraphSink(labelled(dataset), true);
     }
@@ -715,7 +731,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     final void processorSCG_namedGraph_routesDataToNamedGraph() {
         String namedGraph = "http://example/graph1";
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     checkDatasetSize(dsgBase, 0);
                     dsg.begin(TxnType.WRITE);
                     sendEventWithDistributionId(proc, """
@@ -738,7 +754,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     final void processorSCG_namedGraph_securityLabelStillApplied() {
         String namedGraph = "http://example/graph1";
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     dsg.begin(TxnType.WRITE);
                     sendEventWithDistributionId(proc, """
                             PREFIX : <http://example/>
@@ -805,7 +821,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_namedGraph_missingDistributionIdThrows() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     checkDatasetSize(dsgBase, 0);
                     JenaKafkaException ex =
                             assertThrows(JenaKafkaException.class, () -> sendEventWithDistributionId(proc, """
@@ -834,7 +850,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
                 """.formatted(invalidGraph, state));
 
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     SinkException ex =
                             assertThrows(SinkException.class, () -> sendEventWithDistributionId(proc, """
                                     PREFIX : <http://example/>
@@ -874,7 +890,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
                 """.formatted(deletedGraph));
 
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     Txn.executeWrite(dsg, () -> sendEventWithDistributionId(proc, """
                             PREFIX : <http://example/>
                             :s :p "value" .
@@ -891,7 +907,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
         Path lifecycleState = Path.of("/no", "/such", "state.json");
 
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     IllegalStateException ex =
                             assertThrows(IllegalStateException.class, () -> sendEventWithDistributionId(proc, """
                                     PREFIX : <http://example/>
@@ -911,7 +927,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
         String namedGraph1 = "http://example/graph1";
         String namedGraph2 = "http://example/graph2";
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     dsg.begin(TxnType.WRITE);
                     sendEventWithDistributionId(proc, """
                             PREFIX : <http://example/>
@@ -956,7 +972,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
         String namedGraph1 = "http://example/graph1";
         String namedGraph2 = "http://example/graph2";
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     dsg.begin(TxnType.WRITE);
                     sendEventWithDistributionId(proc, """
                             PREFIX : <http://example/>
@@ -994,7 +1010,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
                 """.formatted(activeGraph, inactiveGraph));
 
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     dsg.begin(TxnType.WRITE);
                     sendEventWithDistributionId(proc, """
                             PREFIX : <http://example/>
@@ -1031,7 +1047,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
                 """.formatted(activeGraph, inactiveGraph));
 
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     dsg.begin(TxnType.WRITE);
                     sendEventWithDistributionId(proc, """
                             PREFIX : <http://example/>
@@ -1070,7 +1086,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
                 """.formatted(graph, state));
 
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     dsg.begin(TxnType.WRITE);
                     // Seed data directly: this test verifies query filtering even for states ingest would reject.
                     var seedSink = new SmartCacheGraphSink(labelled((DatasetGraphABAC) dsg), true);
@@ -1127,7 +1143,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
         writeLifecycleStateFile(lifecycleState, activeState);
 
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     String namedGraph = namedGraphQuery(graph);
 
@@ -1183,7 +1199,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
                 """.formatted(graph));
 
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     IllegalStateException ex =
                             assertThrows(IllegalStateException.class, () -> sendEventWithDistributionId(proc, """
                                     PREFIX : <http://example/>
@@ -1214,7 +1230,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
                 """.formatted(activeGraph));
 
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     dsg.begin(TxnType.WRITE);
                     sendEventWithDistributionId(proc, """
                             PREFIX : <http://example/>
@@ -1247,7 +1263,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
                 """.formatted(graph));
 
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     dsg.begin(TxnType.WRITE);
                     sendEventWithDistributionId(proc, """
                             PREFIX : <http://example/>
@@ -1299,7 +1315,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
         long originalSize = Files.size(lifecycleState);
 
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     dsg.begin(TxnType.WRITE);
                     sendEventWithDistributionId(proc, """
                             PREFIX : <http://example/>
@@ -1327,7 +1343,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_normalMode_distributionIdIgnored() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     checkDatasetSize(dsgBase, 0);
                     dsg.begin(TxnType.WRITE);
                     sendEventWithDistributionId(proc, """
@@ -1355,7 +1371,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
         String namedGraph1 = "http://example/graph1";
         String namedGraph2 = "http://example/graph2";
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     sendEventWithDistributionId(proc, """
                             TX .
                             A <http://example/s> <http://example/p> "value1" .
@@ -1392,7 +1408,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
         String namedGraph1 = "http://example/graph1";
         String namedGraph2 = "http://example/graph2";
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     sendEventWithDistributionId(proc, """
                             TX .
                             A <http://example/s> <http://example/p> "value1" .
@@ -1418,7 +1434,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     @Test
     final void processorSCG_namedGraph_rdfPatch_noDistributionId_throws() {
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     assertThrows(JenaKafkaException.class, () -> sendEventWithDistributionId(proc, """
                             TX .
                             A <http://example/s> <http://example/p> "value1" .
@@ -1442,7 +1458,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
                 """.formatted(violableGraph, state));
 
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     SinkException ex =
                             assertThrows(SinkException.class, () -> sendEventWithDistributionId(proc, """
                                     TX .
@@ -1462,7 +1478,7 @@ public abstract class AbstractSmartCacheGraphSinkTests {
     final void processorSCG_namedGraph_rdfPatch_addThenDelete_graphIsEmpty() {
         String namedGraph = "http://example/graph1";
         TestAction action =
-                (Sink<Event<Bytes, RdfPayload>> proc, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
+                (Sink<Event<Bytes, RdfPayload>> proc, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg) -> {
                     String URL = server.datasetURL(dsName);
                     sendEventWithDistributionId(proc, """
                             TX .
@@ -1487,9 +1503,9 @@ public abstract class AbstractSmartCacheGraphSinkTests {
         runTestProcessorSCGWithAuthNamedGraph(action);
     }
 
-    // The test - directly send requests to the sink and check by making HTTP requests to the Fuseki server.
+    // The test - directly send requests to the sink and check by making HTTP requests to the GraphLog server.
     interface TestAction {
-        void execTest(Sink<Event<Bytes, RdfPayload>> sink, FusekiServer server, DatasetGraph dsgBase, DatasetGraph dsg);
+        void execTest(Sink<Event<Bytes, RdfPayload>> sink, GraphServer server, DatasetGraph dsgBase, DatasetGraph dsg);
     }
 
     @FunctionalInterface

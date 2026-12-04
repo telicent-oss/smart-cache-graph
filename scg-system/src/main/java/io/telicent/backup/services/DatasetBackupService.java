@@ -35,9 +35,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.commons.io.FileUtils;
 import org.apache.jena.atlas.lib.DateTimeUtils;
-import org.apache.jena.fuseki.mgt.Backup;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.DataAccessPointRegistry;
+
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphDatasetRegistry;
 import org.apache.jena.graph.Graph;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.ModelFactory;
@@ -112,7 +112,7 @@ public class DatasetBackupService {
 
     private final ReentrantLock lock;
 
-    private final DataAccessPointRegistry dapRegistry;
+    private final GraphDatasetRegistry dapRegistry;
 
     private final EncryptionUtils encryptionUtils;
 
@@ -144,20 +144,20 @@ public class DatasetBackupService {
      * lock.  A long running backup or restore therefore never holds the lock, and registering a module meanwhile cannot
      * break the loop.
      *
-     * With SCG's module list (SmartCacheGraph.modules()) the resulting order is:
-     *   1. "kafka"  - registered by FMod_FusekiKafkaSCG in its prepare() phase
-     *   2. "tdb"    - registered by the DatasetBackupService constructor, called from FMod_BackupData.configured()
+     * With SCG's service list (SmartCacheGraph.modules()) the resulting order is:
+     *   1. "kafka"  - registered by GraphIngestionService in its prepare() phase
+     *   2. "tdb"    - registered by the DatasetBackupService constructor, called from BackupEndpoints
      *   3. "labels" - registered straight after "tdb" by the same constructor
      * "tdb" deliberately comes before "labels": the labels store is replaced irreversibly, so it is only touched once
      * the triple store restore has succeeded and the restore's write transaction is known to still be held (see
      * applyRestoreMethods).
      */
-    static final Map<String, TriConsumer<DataAccessPoint, String, ObjectNode>> backupConsumerMap =
+    static final Map<String, TriConsumer<GraphDatasetHandle, String, ObjectNode>> backupConsumerMap =
             Collections.synchronizedMap(new LinkedHashMap<>());
-    static final Map<String, TriConsumer<DataAccessPoint, String, ObjectNode>> restoreConsumerMap =
+    static final Map<String, TriConsumer<GraphDatasetHandle, String, ObjectNode>> restoreConsumerMap =
             Collections.synchronizedMap(new LinkedHashMap<>());
 
-    public DatasetBackupService(DataAccessPointRegistry dapRegistry, KeyPair keyPair, DataSecurityPlugin dataSecurityPlugin) throws IOException, PGPException {
+    public DatasetBackupService(GraphDatasetRegistry dapRegistry, KeyPair keyPair, DataSecurityPlugin dataSecurityPlugin) throws IOException, PGPException {
         LOG.info("Backup encryption is enabled.");
         this.keyPair = keyPair;
         this.encryptionUtils = new EncryptionUtils(keyPair.privateKeyUrl().openStream(), keyPair.passphrase());
@@ -168,7 +168,7 @@ public class DatasetBackupService {
         lock = new ReentrantLock();
     }
 
-    public DatasetBackupService(DataAccessPointRegistry dapRegistry, DataSecurityPlugin dataSecurityPlugin) {
+    public DatasetBackupService(GraphDatasetRegistry dapRegistry, DataSecurityPlugin dataSecurityPlugin) {
         LOG.warn("Backup encryption is not enabled.");
         this.keyPair = null;
         this.encryptionUtils = null;
@@ -352,7 +352,7 @@ public class DatasetBackupService {
         response.put("date", DateTimeUtils.nowAsString(DATE_FORMAT));
 
         ArrayNode datasetNodes = OBJECT_MAPPER.createArrayNode();
-        for (DataAccessPoint dataAccessPoint : dapRegistry.accessPoints()) {
+        for (GraphDatasetHandle dataAccessPoint : dapRegistry.accessPoints()) {
             String dataAccessPointName = dataAccessPoint.getName();
             String sanitizedDataAccessPointName = sanitiseName(dataAccessPointName);
             if (requestIsEmpty(datasetName) || sanitizedDataAccessPointName.equalsIgnoreCase(datasetName)) {
@@ -409,9 +409,9 @@ public class DatasetBackupService {
      * @param dataAccessPoint the details to  which to apply
      * @param backupPath      the path to backup to
      */
-    public void applyBackUpMethods(ObjectNode moduleJSON, DataAccessPoint dataAccessPoint, String backupPath) throws DataSecurityException {
+    public void applyBackUpMethods(ObjectNode moduleJSON, GraphDatasetHandle dataAccessPoint, String backupPath) throws DataSecurityException {
         // Loop over an atomic copy, never the synchronized map itself: see backupConsumerMap
-        for (Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>> entry : List.copyOf(backupConsumerMap.entrySet())) {
+        for (Map.Entry<String, TriConsumer<GraphDatasetHandle, String, ObjectNode>> entry : List.copyOf(backupConsumerMap.entrySet())) {
             ObjectNode node = OBJECT_MAPPER.createObjectNode();
             String modBackupPath = backupPath + "/" + entry.getKey() + "/";
             node.put("folder", modBackupPath);
@@ -437,7 +437,7 @@ public class DatasetBackupService {
      * @param backupPath      the folder to back up to
      * @param node            JSON Node to store results
      */
-    void backupTDB(DataAccessPoint dataAccessPoint, String backupPath, ObjectNode node) {
+    void backupTDB(GraphDatasetHandle dataAccessPoint, String backupPath, ObjectNode node) {
         String backupFile = backupPath + sanitiseName(dataAccessPoint.getName()) + BACKUP_SUFFIX;
         DatasetGraph dsg = dataAccessPoint.getDataService().getDataset();
         executeBackupTDB(dsg, backupFile, node);
@@ -451,7 +451,12 @@ public class DatasetBackupService {
      * @param node       JSON Node to store results
      */
     void executeBackupTDB(DatasetGraph dsg, String backupFile, ObjectNode node) {
-        Backup.backup(dsg, dsg, backupFile);
+        String file=backupFile.endsWith(".nq") ? backupFile+".gz" : backupFile+".nq.gz";
+        org.apache.jena.system.Txn.executeRead(dsg, () -> org.apache.jena.atlas.io.IOX.safeWrite(Path.of(file), target -> {
+            try (var output=new java.io.BufferedOutputStream(new java.util.zip.GZIPOutputStream(target,8192))) {
+                RDFDataMgr.write(output,dsg,NQUADS);
+            }
+        }));
         node.put(SUCCESS, true);
     }
 
@@ -462,7 +467,7 @@ public class DatasetBackupService {
      * @param backupPath      the path to back up to
      * @param node            the object node to write the results of the operation too
      */
-    void backupLabelStore(DataAccessPoint dataAccessPoint, String backupPath, ObjectNode node) {
+    void backupLabelStore(GraphDatasetHandle dataAccessPoint, String backupPath, ObjectNode node) {
         final DatasetGraph dsg = dataAccessPoint.getDataService().getDataset();
         final Optional<BackupRestoreCapable> capability = LabelsMaintenance.backupRestore(dataSecurityPlugin, dsg);
         if (capability.isEmpty()) {
@@ -497,7 +502,7 @@ public class DatasetBackupService {
     public ArrayNode listDatasets() {
         ArrayNode datasets = OBJECT_MAPPER.createArrayNode();
         dapRegistry.accessPoints().stream()
-                     .map(DataAccessPoint::getName)
+                     .map(GraphDatasetHandle::getName)
                      .map(DatasetBackupService::sanitiseName)
                      .filter(name -> !name.isEmpty())
                      .distinct()
@@ -624,10 +629,22 @@ public class DatasetBackupService {
         ObjectNode response = OBJECT_MAPPER.createObjectNode();
         response.put(DATASET_NAME, datasetName);
         responseNode.set(datasetName, response);
-        DataAccessPoint dataAccessPoint = getDataAccessPoint(datasetName);
+        GraphDatasetHandle dataAccessPoint = getDataAccessPoint(datasetName);
         if (dataAccessPoint == null || dataAccessPoint.getDataService() == null) {
             LOG.error("[RESTORE] Cannot restore dataset {} - it does not exist", datasetName);
             response.put(REASON, datasetName + " does not exist");
+            response.put(SUCCESS, false);
+            return false;
+        }
+        // A restore rewinds the dataset's Kafka connectors to the backup's offsets, which is only possible once they are
+        // consuming. Before ingest has started (startup compaction, lifecycle catch-up) the rewind would be skipped,
+        // and the connectors would later resume from their pre-restore offsets: refuse rather than report success.
+        List<String> notRunning = ingestPause.connectorsNotRunning(dataAccessPoint.getName());
+        if (!notRunning.isEmpty()) {
+            LOG.warn("[RESTORE] Cannot restore dataset {} yet - Kafka connectors {} are not consuming, so their "
+                             + "offsets cannot be rewound", datasetName, notRunning);
+            response.put(REASON, "Kafka ingest for " + notRunning + " has not started (or has stopped), so its "
+                                    + "offsets cannot be rewound to the backup's; retry once ingest is running");
             response.put(SUCCESS, false);
             return false;
         }
@@ -757,7 +774,7 @@ public class DatasetBackupService {
      * @param restorePath     the location of the recovery files
      * @param node            the results of the operation.
      */
-    void restoreTDB(DataAccessPoint dataAccessPoint, String restorePath, ObjectNode node) {
+    void restoreTDB(GraphDatasetHandle dataAccessPoint, String restorePath, ObjectNode node) {
         String tdbRestoreFile = restorePath + "/" + sanitiseName(dataAccessPoint.getName()) + BACKUP_SUFFIX + RDF_BACKUP_SUFFIX;
         node.put("restorePath", tdbRestoreFile);
         if (!checkPathExistsAndIsFile(tdbRestoreFile)) {
@@ -831,7 +848,7 @@ public class DatasetBackupService {
      * @param dataAccessPoint access to the dataset to which to apply
      * @param restorePath     the path to restore from
      */
-    public void applyRestoreMethods(ObjectNode moduleJSON, DataAccessPoint dataAccessPoint, String restorePath) {
+    public void applyRestoreMethods(ObjectNode moduleJSON, GraphDatasetHandle dataAccessPoint, String restorePath) {
         final DatasetGraphSwitchable markerTarget = markerTarget(dataAccessPoint);
         final DatasetGraph lockTarget = lockTarget(dataAccessPoint);
         // If a TDB restore fails it takes the shared write transaction with it (Txn.exec aborts and ends it), so
@@ -839,7 +856,7 @@ public class DatasetBackupService {
         // the backup's labels over data that is no longer the backup's. Stop at the first one to lose the txn.
         final boolean transactional = lockTarget != null && lockTarget.isInTransaction();
         // Loop over an atomic copy, never the synchronized map itself: see restoreConsumerMap
-        for (Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>> entry : List.copyOf(restoreConsumerMap.entrySet())) {
+        for (Map.Entry<String, TriConsumer<GraphDatasetHandle, String, ObjectNode>> entry : List.copyOf(restoreConsumerMap.entrySet())) {
             ObjectNode node = OBJECT_MAPPER.createObjectNode();
             String modRestorePath = restorePath + "/" + entry.getKey() + "/";
             node.put("folder", modRestorePath);
@@ -877,7 +894,7 @@ public class DatasetBackupService {
      * @param dataAccessPoint Access point being restored, may be {@code null}
      * @return Dataset the restore's write transaction is held on, or {@code null} if there is none to check
      */
-    private DatasetGraph lockTarget(DataAccessPoint dataAccessPoint) {
+    private DatasetGraph lockTarget(GraphDatasetHandle dataAccessPoint) {
         if (dataAccessPoint == null || dataAccessPoint.getDataService() == null
                 || dataAccessPoint.getDataService().getDataset() == null) {
             return null;
@@ -892,7 +909,7 @@ public class DatasetBackupService {
      * @param dataAccessPoint Access point being restored, may be {@code null}
      * @return Dataset to record the restore against, or {@code null} if this server does not manage its files
      */
-    private static DatasetGraphSwitchable markerTarget(DataAccessPoint dataAccessPoint) {
+    private static DatasetGraphSwitchable markerTarget(GraphDatasetHandle dataAccessPoint) {
         if (dataAccessPoint == null || dataAccessPoint.getDataService() == null) {
             return null;
         }
@@ -928,7 +945,7 @@ public class DatasetBackupService {
      * @param restorePath     the location of the recovery files
      * @param node            the results of the operation
      */
-    void restoreLabelStore(DataAccessPoint dataAccessPoint, String restorePath, ObjectNode node) {
+    void restoreLabelStore(GraphDatasetHandle dataAccessPoint, String restorePath, ObjectNode node) {
         final DatasetGraph datasetGraph = dataAccessPoint.getDataService().getDataset();
         final Optional<BackupRestoreCapable> capability = LabelsMaintenance.backupRestore(dataSecurityPlugin, datasetGraph);
         if (capability.isEmpty()) {
@@ -1146,7 +1163,7 @@ public class DatasetBackupService {
      * @param backupConsumer  method that backs up the modules data
      * @param restoreConsumer method that recovers the module, which must manage its own transactions
      */
-    public static void registerMethods(String key, TriConsumer<DataAccessPoint, String, ObjectNode> backupConsumer, TriConsumer<DataAccessPoint, String, ObjectNode> restoreConsumer) {
+    public static void registerMethods(String key, TriConsumer<GraphDatasetHandle, String, ObjectNode> backupConsumer, TriConsumer<GraphDatasetHandle, String, ObjectNode> restoreConsumer) {
         registerMethod(backupConsumerMap, key, backupConsumer);
         registerMethod(restoreConsumerMap, key, restoreConsumer);
     }
@@ -1188,11 +1205,11 @@ public class DatasetBackupService {
      * @param key      the item for which the method is to be applied for
      * @param consumer the method itself
      */
-    private static void registerMethod(Map<String, TriConsumer<DataAccessPoint, String, ObjectNode>> map, String key, TriConsumer<DataAccessPoint, String, ObjectNode> consumer) {
+    private static void registerMethod(Map<String, TriConsumer<GraphDatasetHandle, String, ObjectNode>> map, String key, TriConsumer<GraphDatasetHandle, String, ObjectNode> consumer) {
         map.put(key, consumer);
     }
 
-    private static void deRegisterMethod(Map<String, TriConsumer<DataAccessPoint, String, ObjectNode>> map, String key) {
+    private static void deRegisterMethod(Map<String, TriConsumer<GraphDatasetHandle, String, ObjectNode>> map, String key) {
         map.remove(key);
     }
 
@@ -1247,12 +1264,12 @@ public class DatasetBackupService {
      * @param datasetName name
      * @return the access point
      */
-    private DataAccessPoint getDataAccessPoint(String datasetName) {
-        DataAccessPoint accessPoint = dapRegistry.get(datasetName);
+    private GraphDatasetHandle getDataAccessPoint(String datasetName) {
+        GraphDatasetHandle accessPoint = dapRegistry.get(datasetName);
         if (null != accessPoint) {
             return accessPoint;
         }
-        for (DataAccessPoint accessPointToCheck : dapRegistry.accessPoints()) {
+        for (GraphDatasetHandle accessPointToCheck : dapRegistry.accessPoints()) {
             if (sanitiseName(accessPointToCheck.getName()).equalsIgnoreCase(datasetName)) {
                 return accessPointToCheck;
             }

@@ -19,7 +19,7 @@ package io.telicent;
 import io.telicent.jena.abac.fuseki.SysFusekiABAC;
 import io.telicent.smart.cache.configuration.Configurator;
 import org.apache.jena.cmd.CmdException;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.apache.jena.http.HttpOp;
 import org.apache.jena.riot.RiotException;
@@ -39,7 +39,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TestMainSmartCacheGraph {
 
     private static final String DIR = "src/test/files";
-    private FusekiServer server;
+    private GraphServer server;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -158,7 +158,7 @@ class TestMainSmartCacheGraph {
         List<String> arguments = List.of("--port=0", "--empty");
         server = construct(arguments.toArray(new String[0])).start();
         // when
-        String result = HttpOp.httpGetString("http://localhost:" + server.getHttpPort() + "/$/ping");
+        String result = HttpOp.httpGetString("http://localhost:" + server.getPort() + "/$/ping");
         // then
         assertNotNull(result);
     }
@@ -169,7 +169,7 @@ class TestMainSmartCacheGraph {
         List<String> arguments = List.of("--port=0", "--empty", "--metrics");
         server = construct(arguments.toArray(new String[0])).start();
         // when
-        String result = HttpOp.httpGetString("http://localhost:" + server.getHttpPort() + "/$/metrics");
+        String result = HttpOp.httpGetString("http://localhost:" + server.getPort() + "/$/metrics");
         // then
         assertNotNull(result);
     }
@@ -180,7 +180,7 @@ class TestMainSmartCacheGraph {
         List<String> arguments = List.of("--port=0", "--empty");
         server = construct(arguments.toArray(new String[0])).start();
         // when
-        String result = HttpOp.httpGetString("http://localhost:" + server.getHttpPort() + "/$/metrics");
+        String result = HttpOp.httpGetString("http://localhost:" + server.getPort() + "/$/metrics");
         // then
         assertNull(result);
     }
@@ -191,7 +191,7 @@ class TestMainSmartCacheGraph {
         List<String> arguments = List.of("--port=0", "--empty");
         server = construct(arguments.toArray(new String[0])).start();
         // when
-        String result = HttpOp.httpGetString("http://localhost:" + server.getHttpPort() + "/$/stats");
+        String result = HttpOp.httpGetString("http://localhost:" + server.getPort() + "/$/stats");
         // then
         assertNull(result);
     }
@@ -202,7 +202,7 @@ class TestMainSmartCacheGraph {
         List<String> arguments = List.of("--port=0", "--empty", "--stats");
         server = construct(arguments.toArray(new String[0])).start();
         // when
-        String result = HttpOp.httpGetString("http://localhost:" + server.getHttpPort() + "/$/stats");
+        String result = HttpOp.httpGetString("http://localhost:" + server.getPort() + "/$/stats");
         // then
         assertNotNull(result);
         assertEquals("{ \"datasets\" : { } }", result);
@@ -214,7 +214,7 @@ class TestMainSmartCacheGraph {
         List<String> arguments = List.of("--port=0", "--empty");
         server = construct(arguments.toArray(new String[0])).start();
         // when
-        String result = HttpOp.httpGetString("http://localhost:" + server.getHttpPort() + "/$/tasks");
+        String result = HttpOp.httpGetString("http://localhost:" + server.getPort() + "/$/tasks");
         // then
         assertNull(result);
     }
@@ -225,7 +225,7 @@ class TestMainSmartCacheGraph {
         List<String> arguments = List.of("--port=0", "--empty", "--modules=true");
         server = construct(arguments.toArray(new String[0])).start();
         // when
-        HttpOp.httpGetString("http://localhost:" + server.getHttpPort() + "/$/stats");
+        HttpOp.httpGetString("http://localhost:" + server.getPort() + "/$/stats");
         // then
         assertNotNull(server);
     }
@@ -236,7 +236,7 @@ class TestMainSmartCacheGraph {
         List<String> arguments = List.of("--port=0", "--empty", "--modules=false");
         server = construct(arguments.toArray(new String[0])).start();
         // when
-        HttpOp.httpGetString("http://localhost:" + server.getHttpPort() + "/$/stats");
+        HttpOp.httpGetString("http://localhost:" + server.getPort() + "/$/stats");
         // then
         assertNotNull(server);
     }

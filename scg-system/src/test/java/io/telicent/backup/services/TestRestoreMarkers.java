@@ -19,9 +19,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.telicent.backup.utils.BackupUtils;
 import io.telicent.core.RestoreMarker;
 import io.telicent.core.RestoreMarkerStore;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.DataAccessPointRegistry;
-import org.apache.jena.fuseki.server.DataService;
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphDatasetRegistry;
+import io.telicent.core.runtime.GraphService;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.apache.jena.system.Txn;
@@ -70,7 +70,7 @@ class TestRestoreMarkers {
     private String originalBackupDir;
     private DatasetGraphSwitchable dataset;
     private MarkerWatchingService cut;
-    private DataAccessPointRegistry registry;
+    private GraphDatasetRegistry registry;
     private Path restorePath;
 
     @BeforeEach
@@ -82,8 +82,8 @@ class TestRestoreMarkers {
         Files.createDirectories(container.resolve("Data-0001"));
         dataset = new DatasetGraphSwitchable(container, null, DatasetGraphFactory.createTxnMem());
 
-        registry = mock(DataAccessPointRegistry.class);
-        final DataAccessPoint dap = new DataAccessPoint(DAP_NAME, DataService.newBuilder().dataset(dataset).build());
+        registry = mock(GraphDatasetRegistry.class);
+        final GraphDatasetHandle dap = new GraphDatasetHandle(DAP_NAME, GraphService.newBuilder().dataset(dataset).build());
         when(registry.get(DAP_NAME)).thenReturn(dap);
         when(registry.accessPoints()).thenReturn(List.of(dap));
         cut = new MarkerWatchingService(registry);
@@ -265,7 +265,7 @@ class TestRestoreMarkers {
      */
     private static final class AbortingService extends DatasetBackupService_Test {
 
-        private AbortingService(DataAccessPointRegistry dapRegistry) {
+        private AbortingService(GraphDatasetRegistry dapRegistry) {
             super(dapRegistry);
         }
 
@@ -287,7 +287,7 @@ class TestRestoreMarkers {
 
         private String markerWhenStoreTouched;
 
-        private MarkerWatchingService(DataAccessPointRegistry dapRegistry) {
+        private MarkerWatchingService(GraphDatasetRegistry dapRegistry) {
             super(dapRegistry);
         }
 
