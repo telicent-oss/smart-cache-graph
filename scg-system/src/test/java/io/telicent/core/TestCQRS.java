@@ -33,6 +33,7 @@ import org.mockito.MockedStatic;
 import org.slf4j.Logger;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -172,6 +173,38 @@ public class TestCQRS {
         ProducerRecord<String, byte[]> event = producer.history().getFirst();
         Assertions.assertNotNull(event.headers().lastHeader(TelicentHeaders.SECURITY_LABEL));
         Assertions.assertNotNull(event.headers().lastHeader(TelicentHeaders.DISTRIBUTION_ID));
+        Assertions.assertNull(event.headers().lastHeader(TelicentHeaders.POLICY_INFORMATION_HEADER));
+    }
+
+    @Test
+    public void givenActionWithProducer_whenRequestHasPolicyInformation_thenKafkaMessageCarriesIt()
+            throws IOException {
+        // Given
+        MockProducer<String, byte[]> producer =
+                new MockProducer<>(true, new StringSerializer(), new ByteArraySerializer());
+        ActionService service = CQRS.updateActionWithProducer(KafkaTestCluster.DEFAULT_TOPIC, producer);
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        String policyInformation = "{\"EDH\":{\"classification\":\"O\",\"permittedNats\":[\"GBR\"]}}";
+        when(request.getHeader(TelicentHeaders.SECURITY_LABEL)).thenReturn("classification=O");
+        when(request.getHeader(TelicentHeaders.POLICY_INFORMATION_HEADER)).thenReturn(policyInformation);
+        ServletInputStream input = mock(ServletInputStream.class);
+        when(request.getInputStream()).thenReturn(input);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        ServletContext servletContext = mock(ServletContext.class);
+        when(request.getServletContext()).thenReturn(servletContext);
+        Logger logger = mock(Logger.class);
+        HttpAction action = new HttpAction(1, logger, ActionCategory.ACTION, request, response);
+
+        // When
+        service.execute(action);
+
+        // Then
+        Assertions.assertEquals(1, producer.history().size());
+        ProducerRecord<String, byte[]> event = producer.history().getFirst();
+        byte[] securityLabel = event.headers().lastHeader(TelicentHeaders.SECURITY_LABEL).value();
+        byte[] policy = event.headers().lastHeader(TelicentHeaders.POLICY_INFORMATION_HEADER).value();
+        Assertions.assertEquals("classification=O", new String(securityLabel, StandardCharsets.UTF_8));
+        Assertions.assertEquals(policyInformation, new String(policy, StandardCharsets.UTF_8));
     }
 
     @Test
