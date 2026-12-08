@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM telicent/telicent-java21:1.2.85 AS smart-cache-graph
+FROM telicent/telicent-java21:1.2.87 AS smart-cache-graph
 
 USER root
 
