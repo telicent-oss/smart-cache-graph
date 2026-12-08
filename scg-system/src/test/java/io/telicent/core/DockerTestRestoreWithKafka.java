@@ -52,15 +52,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * End to end restore against a dataset fed by a real Kafka connector.
- * <p>
- * Before the rollback point is taken, a restore probes the pause handshake with the Kafka projectors feeding each
- * dataset, then releases that pause. The restore proper then pauses ingest again. These tests check both of those
- * pauses go through against a real projector over a real topic, and (currently disabled, see
- * {@link #givenDatasetFedByKafka_whenRestoreBackup_thenIngestResumesAfterwards()}) that ingest resumes afterwards. The failure paths
- * (a projector that never pauses) can't be set up reliably against a real projector, so they are covered in-process by
- * {@code TestRestoreWithKafkaPause}.
- * </p>
+ * End to end restore of a dataset fed by a real Kafka connector: both the pre-restore check's pause and the restore's
+ * own pause must go through against a real projector. Failure paths can't be set up reliably here, so they are covered
+ * by {@code TestRestoreWithKafkaPause}.
  */
 public class DockerTestRestoreWithKafka {
 
@@ -159,23 +153,13 @@ public class DockerTestRestoreWithKafka {
     }
 
     /**
-     * Disabled because of an existing bug outside this repository, not in the restore ordering.
-     * <p>
-     * A restore also restores the connector's Kafka offsets. To do so the Kafka event source calls
-     * {@code consumer.wakeup()} on the paused consumer, and depending on timing the projector thread then dies
-     * ({@code ProjectorDriver - Projector Driver aborting due to error: null}), so nothing more is ingested and no error
-     * is reported. Whether it happens depends on timing: this test passes when run alone, but fails when run after
-     * {@code DockerTestDistributionLifecycleMalformedEvent}. It fails the same way with the restore code from before
-     * the pre-restore checks were added, so it isn't caused by the probe pause.
-     * </p>
-     * <p>
-     * Re-enable once the Kafka libraries ({@code KafkaEventSource} / {@code ProjectorDriver}) no longer abort when
-     * offsets are reset while delivery is paused.
-     * </p>
+     * Disabled: restoring Kafka offsets while ingest is paused can kill the projector thread ({@code Projector Driver
+     * aborting due to error: null}), silently stopping ingest. It's a timing-dependent bug in {@code KafkaEventSource} /
+     * {@code ProjectorDriver}, not in the restore: it also happens without the pre-restore checks, and shows up when
+     * this runs after {@code DockerTestDistributionLifecycleMalformedEvent}. Re-enable once that's fixed.
      */
     @Test
-    @Disabled("Restoring Kafka offsets while ingest is paused can abort the projector, so ingest never resumes; "
-              + "an existing Kafka library bug, see Javadoc")
+    @Disabled("Kafka library bug: restoring offsets while paused can abort the projector, see Javadoc")
     void givenDatasetFedByKafka_whenRestoreBackup_thenIngestResumesAfterwards() throws Exception {
         // Given
         server = TestSmartCacheGraphIntegration.launchServer(SCG_CQRS_CONFIG);

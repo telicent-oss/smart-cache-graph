@@ -530,19 +530,6 @@ public class DatasetBackupService {
 
     /**
      * Restore the system with the files located by the ID
-     * <p>
-     * Taking the rollback point backup can take a long time, so some checks are carried out first, and a restore that cannot start fails without taking one:
-     * </p>
-     * <ol>
-     *     <li>the backup must exist, and is decompressed (and decrypted) up front;</li>
-     *     <li>each dataset to restore must exist and not be under another maintenance operation, and the Kafka
-     *     projectors feeding it must reach a safe pause point. That pause is only a probe and is released straight
-     *     away, so ingest is not held paused while the rollback point is taken;</li>
-     *     <li>the rollback point is then taken, of just the datasets that passed those checks, so restoring it puts
-     *     back exactly what this restore replaced;</li>
-     *     <li>those datasets are restored, each pausing ingest again for the restore proper. Datasets that failed the
-     *     checks are reported as failed and the others are still restored.</li>
-     * </ol>
      *
      * @param restoreId the subdirectory to use
      * @param response a node of the results
@@ -591,21 +578,19 @@ public class DatasetBackupService {
                     LOG.debug("Successfully decrypted file: {} as {}", encZipFilePath, decryptedZipPath);
                     unzipDirectory(decryptedZipPath, Path.of(restorePath));
                 } finally {
-                    // Never leave a (possibly partial) decrypted zip behind: a later restore would pick it up in
+                    // Never leaves a (possibly partial) decrypted zip behind: a later restore would pick it up in
                     // preference to the encrypted original
                     Files.deleteIfExists(decryptedZipPath);
                 }
             }
 
-            // Work out which datasets the backup holds that this restore should apply
             final List<String> targets = resolveRestoreTargets(restorePath, specificDatasetIfAny, response);
             if (targets.isEmpty()) {
                 response.put(BACKUP_SUCCESS, false);
                 return;
             }
 
-            // Check each dataset could be restored right now, including a probe of the Kafka pause handshake.
-            // Any probe pause is released again straight away, so ingest is NOT held paused during the rollback point
+            // Checks each dataset could be restored right now, including a probe of the Kafka pause handshake, released straight away
             final List<String> ready = probeRestorePreconditions(targets, response);
             if (ready.isEmpty()) {
                 response.put(REASON, "Pre-restore checks failed for all datasets; no rollback point was taken. "
@@ -615,10 +600,7 @@ public class DatasetBackupService {
                 return;
             }
 
-            // Commit to the expensive rollback point, covering just the datasets about to be restored
             createRollbackPoint(restoreId, ready, response);
-
-            // Restore proper; each dataset takes its real ingest pause here
             restoreAvailableDatasets(restorePath, targets, ready, response);
         } finally {
             if (DELETE_GENERATED_FILES && decompressDir) {
@@ -659,8 +641,6 @@ public class DatasetBackupService {
      * @return Dataset names, as the backup's directory names; empty if there is nothing to restore
      */
     private List<String> resolveRestoreTargets(String restorePath, String specificDataset, ObjectNode response) {
-        // Also empty if the path isn't a directory, though by now it always is: restoreDatasets() returned early
-        // if neither it nor an archive of it existed, and unzipping an archive creates it
         List<String> datasets = getSubdirectoryNames(restorePath);
         if (datasets.isEmpty()) {
             response.put(REASON, RESTORE_PATH_UNSUITABLE + restorePath);
@@ -679,32 +659,12 @@ public class DatasetBackupService {
     }
 
     /**
-     * Checks, before any rollback point is taken, whether each dataset could be restored right now: that it exists,
-     * that no other maintenance operation holds it, and that the Kafka projectors feeding it reach a safe pause point.
+     * Before any rollback point is taken, checks that each dataset could be restored right now: it exists, no other
+     * maintenance holds it, and its Kafka projectors can pause. Ingest is resumed straight after each check, so it keeps
+     * running during the slow rollback point backup. Datasets are checked in parallel, see {@link #runProbes(List)}.
      * <p>
-     * The pause is a probe: it is released again straight away, so that ingest keeps running while the (potentially
-     * very long) rollback point backup is taken. The restore itself pauses ingest again, see
-     * {@link #restoreDataset(String, String, ObjectNode)}, and repeats these checks, since things may have changed in
-     * the meantime.
-     * </p>
-     * <p>
-     * Datasets are probed in parallel (at most {@link #MAX_PARALLEL_PROBES} at a time), so that a restore of many
-     * datasets whose projectors cannot pause fails in about one {@link #KAFKA_PAUSE_TIMEOUT}, not one per dataset. The
-     * exception is datasets whose projectors overlap (e.g. {@code /ds} and {@code /ds/sub}, when a projector writes into
-     * {@code /ds/sub}): those are never probed at the same time, as one probe resuming a shared projector would undo
-     * the other's pause. Only the probes run on other threads; the response is written on the calling thread, in
-     * target order.
-     * </p>
-     * <p>
-     * While a dataset is probed it is claimed with a {@link DatasetMaintenanceRegistry.MaintenanceOperation#RESTORE_CHECK}
-     * maintenance operation, so no other maintenance operation can start, and pause ingest, only for the probe to
-     * resume it underneath them. That claim does not reject any request.
-     * </p>
-     * <p>
-     * NB - One way {@link #restoreDataset(String, String, ObjectNode)} can still abort AFTER the rollback point is not
-     * checked here: waiting for in-flight requests to drain ({@link #REQUEST_DRAIN_TIMEOUT}).  That can only be checked
-     * by registering the maintenance operation, which stops any new request being admitted, and holding that for the
-     * whole of the rollback point backup would be worse than the rare late failure it would prevent.
+     * Not checked: whether in-flight requests finish in time ({@link #REQUEST_DRAIN_TIMEOUT}). That would mean
+     * blocking new requests for the whole rollback point backup, so the restore can still abort on it later.
      * </p>
      *
      * @param targets  Datasets the restore would apply
@@ -741,8 +701,6 @@ public class DatasetBackupService {
      */
     private Map<String, String> runProbes(List<String> targets) {
         Map<String, String> failures = new HashMap<>();
-        // Closing the pool waits for any probe still running to finish, so each has released its maintenance claim
-        // and ingest pause before the restore goes on
         try (ExecutorService executor = newProbeExecutor(targets.size())) {
             if (!probeInRounds(executor, targets, failures)) {
                 LOG.warn("[RESTORE] Interrupted during pre-restore checks; aborting restore");
@@ -780,8 +738,7 @@ public class DatasetBackupService {
      * and the calling thread's interrupt status is restored
      */
     private boolean probeInRounds(ExecutorService executor, List<String> targets, Map<String, String> failures) {
-        // Carry the logging context (e.g. the request ID) over to the probe threads, so their log lines are still tied
-        // to the request that started the restore
+        // carries the logging context over to the probe threads, otherwise their log lines lose the request ID
         Map<String, String> loggingContext = MDC.getCopyOfContextMap();
         try {
             for (List<String> round : groupByDisjointConnectors(targets, this::connectorKeysOf)) {
@@ -858,7 +815,8 @@ public class DatasetBackupService {
 
     /**
      * Splits datasets into rounds such that no two datasets in a round share a Kafka projector, so each round can be
-     * probed in parallel. Datasets go into the first round they fit, so when nothing overlaps there is a single round.
+     * probed in parallel: otherwise one probe resuming a shared projector would undo the other's pause. Datasets go
+     * into the first round they fit, so when nothing overlaps there is a single round.
      *
      * @param targets      Datasets, in order
      * @param connectorsOf The projector names pausing each dataset would pause
@@ -886,8 +844,9 @@ public class DatasetBackupService {
 
     /**
      * Checks whether a single dataset could be restored right now, see {@link #probeRestorePreconditions(List,
-     * ObjectNode)}
-     *
+     * ObjectNode)}. While it runs, the dataset is claimed as
+     * {@link DatasetMaintenanceRegistry.MaintenanceOperation#RESTORE_CHECK}, so no other maintenance can start and
+     * have its ingest pause undone by this one.
      * <p>
      * A failure to resume ingest once the probe is done is reported as such, and logged as an error, since ingest into
      * the dataset may then still be paused.

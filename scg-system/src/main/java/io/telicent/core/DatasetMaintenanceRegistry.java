@@ -26,9 +26,7 @@ public final class DatasetMaintenanceRegistry {
         BACKUP("backup"),
         RESTORE("restore"),
         /**
-         * Held briefly by a restore's pre-check while it tests that Kafka ingest can be paused, so no other maintenance
-         * operation can start underneath it. Unlike other operations, it rejects no requests. A compaction started
-         * meanwhile is skipped; a backup can't start anyway while a restore runs.
+         * Reserves the dataset for a restore's pre-check, without rejecting any requests
          */
         RESTORE_CHECK("restore check");
 
