@@ -1,0 +1,57 @@
+suite: Requirements tests
+
+templates:
+  - templates/requirements.yaml
+
+set:
+  global:
+    appHostDomain: app.example
+    apiHostDomain: api.example
+    authHostDomain: auth.example
+
+tests:
+  - it: accepts the default lifecycle database location when named-graph routing is enabled
+    set:
+      graph.routeToNamedGraphs: true
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: requires a lifecycle database name when named-graph routing is enabled
+    set:
+      graph.routeToNamedGraphs: true
+      graph.distributionLifecycle.databaseName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: graph.distributionLifecycle.databaseName is required when graph.routeToNamedGraphs is enabled
+
+  - it: rejects a lifecycle database outside the persistent volumes
+    set:
+      graph.routeToNamedGraphs: true
+      graph.distributionLifecycle.databaseName: /tmp/distribution-lifecycle
+    asserts:
+      - failedTemplate:
+          errorMessage: graph.distributionLifecycle.databaseName MUST be under /fuseki/databases/ or /fuseki/backups/ so that it is held on a persistent volume
+
+  - it: accepts a lifecycle database on the backups volume
+    set:
+      graph.routeToNamedGraphs: true
+      graph.distributionLifecycle.databaseName: /fuseki/backups/distribution-lifecycle
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: leaves the lifecycle database location to the operator when extra volume mounts are supplied
+    set:
+      graph.routeToNamedGraphs: true
+      graph.distributionLifecycle.databaseName: /data/distribution-lifecycle
+      extraVolumeMounts:
+        - name: data
+          mountPath: /data
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: does not check the lifecycle database when named-graph routing is disabled
+    set:
+      graph.routeToNamedGraphs: false
+      graph.distributionLifecycle.databaseName: /tmp/distribution-lifecycle
+    asserts:
+      - notFailedTemplate: {}

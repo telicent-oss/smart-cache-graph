@@ -19,28 +19,44 @@ package io.telicent.core;
 import io.telicent.jena.abac.ABAC;
 import io.telicent.jena.abac.SysABAC;
 import io.telicent.jena.abac.attributes.syntax.AEX;
+import io.telicent.jena.abac.core.CxtABAC;
 import io.telicent.jena.abac.core.DatasetGraphABAC;
 import io.telicent.jena.abac.labels.Labels;
 import io.telicent.smart.cache.configuration.Configurator;
 import io.telicent.smart.cache.configuration.sources.PropertiesSource;
+import io.telicent.smart.cache.distribution.lifecycle.DistributionLifecycleState;
+import io.telicent.smart.cache.distribution.lifecycle.events.LifecycleAction;
+import io.telicent.smart.cache.distribution.lifecycle.events.utils.LifecycleStateTransition;
+import io.telicent.smart.cache.distribution.lifecycle.store.DistributionLifecycleStateStore;
+import io.telicent.smart.cache.distribution.lifecycle.store.hibernate.HibernateDistributionLifecycleStateStore;
+import io.telicent.smart.cache.storage.hibernate.configuration.DatabaseConfiguration;
+import io.telicent.smart.cache.distribution.lifecycle.tracker.DistributionLifecycleTracker;
 import org.apache.jena.fuseki.main.FusekiServer;
 import org.apache.jena.fuseki.server.DataAccessPoint;
 import org.apache.jena.fuseki.server.DataAccessPointRegistry;
 import org.apache.jena.fuseki.server.DataService;
 import org.apache.jena.fuseki.server.Operation;
+import org.apache.jena.graph.Graph;
+import org.apache.jena.graph.Node;
+import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.kafka.KConnectorDesc;
+import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.apache.jena.sparql.core.DatasetGraphWrapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Properties;
+import java.util.UUID;
+import java.util.stream.Stream;
 
 import static io.telicent.smart.cache.distribution.lifecycle.config.DistributionLifecycleConfiguration.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -57,6 +73,32 @@ public class TestFModDistributionLifecycle {
     private static DatasetGraphABAC newAbacDataset() {
         return ABAC.authzDataset(DatasetGraphFactory.createTxnMem(), AEX.strALLOW, Labels.createLabelsStoreMem(),
                                  SysABAC.allowLabel, null);
+    }
+
+    @Test
+    void hibernateStoreRestartsWithoutReadingLegacyJson() throws IOException {
+        Path directory = Files.createTempDirectory("scg-hibernate-lifecycle");
+        try {
+            Path legacy = directory.resolve("state.json");
+            Files.writeString(legacy, "legacy state must not be read");
+            String database = directory.resolve("hibernate-state").toString();
+            Configurator.setSingleSource(new PropertiesSource(new Properties()));
+            FMod_DistributionLifecycle module = new FMod_DistributionLifecycle();
+            try (var store = module.createStateStore(database)) {
+                assertInstanceOf(HibernateDistributionLifecycleStateStore.class, store);
+                assertTrue(store.isEmpty());
+                store.setSourceIdentity("persisted-source");
+            }
+            try (var reopened = module.createStateStore(database)) {
+                assertEquals("persisted-source", reopened.getSourceIdentity());
+            }
+            assertTrue(Files.exists(Path.of(database + ".mv.db")));
+            assertEquals("legacy state must not be read", Files.readString(legacy));
+        } finally {
+            try (var paths = Files.walk(directory)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) { Files.deleteIfExists(path); }
+            }
+        }
     }
 
     @Test
@@ -127,6 +169,7 @@ public class TestFModDistributionLifecycle {
         Properties properties = new Properties();
         properties.setProperty(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, "true");
         properties.setProperty(DISTRIBUTION_LIFECYCLE_STATE_FILE, stateFile.toString());
+            properties.setProperty(io.telicent.smart.cache.storage.hibernate.configuration.DatabaseConfiguration.DB_NAME, stateFile + ".hibernate");
         Configurator.setSingleSource(new PropertiesSource(properties));
     }
 
@@ -175,6 +218,97 @@ public class TestFModDistributionLifecycle {
         // then
         assertEquals(List.of("/knowledge", "/knowledge-alias"), List.copyOf(module.filteredDataAccessPoints()),
                      "Every data access point sharing a filtered dataset should be recorded as filtered");
+    }
+
+    @Test
+    void trackerStartup_publishesCaughtUpStatesToTheStateFileTheFiltersRead() throws IOException {
+        // given - the tracker is enabled and its Hibernate store already records the distribution as Active
+        Path directory = Files.createTempDirectory("scg-lifecycle-state-file");
+        FMod_DistributionLifecycle module = null;
+        try {
+            Path stateFile = directory.resolve("state.json");
+            String database = directory.resolve("lifecycle").toString();
+            String graph = "http://example.org/distributions/live";
+            try (DistributionLifecycleStateStore store = new FMod_DistributionLifecycle().createStateStore(database)) {
+                store.add(LifecycleAction.builder()
+                                         .eventId(UUID.randomUUID())
+                                         .distributionId(graph)
+                                         .datasetId("dataset")
+                                         .user("test@test.org")
+                                         .state(new LifecycleStateTransition(DistributionLifecycleState.Unregistered,
+                                                                             DistributionLifecycleState.Active))
+                                         .build());
+            }
+            Properties properties = new Properties();
+            properties.setProperty(DISTRIBUTION_LIFECYCLE_ENABLED, "true");
+            properties.setProperty(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, "true");
+            properties.setProperty(DISTRIBUTION_LIFECYCLE_STATE_FILE, stateFile.toString());
+            properties.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_BOOTSTRAP_SERVERS, "localhost:9");
+            properties.setProperty(DatabaseConfiguration.DB_NAME, database);
+            Configurator.setSingleSource(new PropertiesSource(properties));
+
+            DatasetGraphABAC abac = newAbacDataset();
+            DataService abacService = DataService.newBuilder(abac).addEndpoint(Operation.Query).build();
+            DataAccessPointRegistry dapRegistry = mock(DataAccessPointRegistry.class);
+            when(dapRegistry.accessPoints()).thenReturn(List.of(new DataAccessPoint("/knowledge", abacService)));
+            module = new FMod_DistributionLifecycle() {
+                // Stands in for the Kafka backed tracker, the rest of startup is Graph's real code
+                @Override
+                DistributionLifecycleTracker createTracker(FusekiServer server, String bootstrapServers,
+                                                           Properties kafkaProperties, String application,
+                                                           String topic, String dlqTopic, String consumerGroup,
+                                                           String stateFile) {
+                    DistributionLifecycleStateStore store =
+                            createStateStore(DatabaseConfiguration.fromConfigurator().getDatabase());
+                    DistributionLifecycleTracker tracker = mock(DistributionLifecycleTracker.class);
+                    when(tracker.getStateStore()).thenReturn(store);
+                    when(tracker.isRunning()).thenReturn(true);
+                    return tracker;
+                }
+            };
+            Node graphNode = NodeFactory.createURI(graph);
+            DatasetGraph base = DatasetGraphFactory.createTxnMem();
+            base.add(graphNode, NodeFactory.createURI("http://example.org/s"), NodeFactory.createURI("http://example.org/p"),
+                     NodeFactory.createLiteralString("o"));
+            module.configured(null, dapRegistry, null);
+
+            // then - before the tracker has published any state the distribution graph is hidden
+            assertEquals(List.of("/knowledge"), List.copyOf(module.filteredDataAccessPoints()));
+            assertFalse(Files.exists(stateFile));
+            assertTrue(visibleGraph(abac, base, graphNode).isEmpty(),
+                       "Graph should be hidden until the tracker has published its state");
+
+            // when - Graph's startup opens the store and catches up
+            module.serverBeforeStarting(null);
+            module.awaitIngestStateStore();
+
+            // then - the caught-up state is in the JSON file, and the installed filter makes the graph visible
+            assertTrue(Files.readString(stateFile).contains("\"" + graph + "\":\"Active\""),
+                       "State file should record the Active distribution");
+            assertFalse(visibleGraph(abac, base, graphNode).isEmpty(),
+                        "Graph should be visible once the tracker publishes its distribution as Active");
+
+            // and - failing to publish the state file makes Graph unready, and recovering makes it ready again
+            DistributionLifecycleReadiness readiness = DistributionLifecycleReadiness.getInstance();
+            assertTrue(readiness.snapshot().ready());
+            var publication = module.stateFilePublicationListener(stateFile.toString());
+            publication.failed(new UncheckedIOException(new IOException("disk full")));
+            assertFalse(readiness.snapshot().ready(), "Graph must not report ready while its state can't be published");
+            assertTrue(readiness.snapshot().reason().contains("disk full"));
+            publication.recovered();
+            assertTrue(readiness.snapshot().ready(), "Graph should report ready once publishing recovers");
+        } finally {
+            if (module != null) {
+                module.serverStopped(null);
+            }
+            try (Stream<Path> paths = Files.walk(directory)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+            }
+        }
+    }
+
+    private static Graph visibleGraph(DatasetGraphABAC abac, DatasetGraph base, Node graph) {
+        return abac.getFilterProvider().filterDataset(base, null, null, mock(CxtABAC.class)).getGraph(graph);
     }
 
     @Test

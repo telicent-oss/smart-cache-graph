@@ -21,6 +21,10 @@ import io.telicent.smart.cache.configuration.sources.PropertiesSource;
 import io.telicent.smart.cache.distribution.lifecycle.DistributionLifecycleState;
 import io.telicent.smart.cache.distribution.lifecycle.events.LifecycleAction;
 import io.telicent.smart.cache.distribution.lifecycle.events.utils.LifecycleStateTransition;
+import io.telicent.smart.cache.distribution.lifecycle.store.DistributionLifecycleStateStore;
+import io.telicent.smart.cache.distribution.lifecycle.store.hibernate.HibernateDistributionLifecycleStateStore;
+import io.telicent.smart.cache.storage.hibernate.configuration.DatabaseConfiguration;
+import io.telicent.smart.cache.storage.hibernate.configuration.h2.H2Configuration;
 import io.telicent.smart.cache.payloads.Envelope;
 import io.telicent.smart.cache.payloads.LazyEnvelope;
 import io.telicent.smart.cache.payloads.Metadata;
@@ -45,15 +49,18 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Comparator;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import static io.telicent.smart.cache.distribution.lifecycle.config.DistributionLifecycleConfiguration.DISTRIBUTION_LIFECYCLE_ENABLED;
 import static io.telicent.smart.cache.distribution.lifecycle.config.DistributionLifecycleConfiguration.DISTRIBUTION_LIFECYCLE_STATE_FILE;
@@ -75,6 +82,7 @@ class DockerTestDistributionLifecycleMalformedEvent {
 
     private FMod_DistributionLifecycle module;
     private FusekiServer server;
+    private Path stateDirectory;
     private Path stateFile;
 
     @BeforeAll
@@ -97,8 +105,10 @@ class DockerTestDistributionLifecycleMalformedEvent {
         if (this.server != null) {
             this.server.stop();
         }
-        if (this.stateFile != null) {
-            Files.deleteIfExists(this.stateFile);
+        if (this.stateDirectory != null) {
+            try (Stream<Path> paths = Files.walk(this.stateDirectory)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+            }
         }
         DistributionLifecycleReadiness.getInstance().reset();
         Configurator.reset();
@@ -109,8 +119,9 @@ class DockerTestDistributionLifecycleMalformedEvent {
     @Test
     void malformedLifecycleRecord_isDeadLetteredAndDoesNotStopGraphLifecycleTracking() throws Exception {
         // Given a Graph instance consuming an isolated lifecycle topic with a configured DLQ.
-        this.stateFile = Files.createTempFile("scg-distribution-lifecycle", ".json");
-        Files.deleteIfExists(this.stateFile);
+        // A private directory keeps the store's H2 files together and lets cleanup remove all of them.
+        this.stateDirectory = Files.createTempDirectory("scg-distribution-lifecycle");
+        this.stateFile = this.stateDirectory.resolve("state.json");
         configureLifecycle();
         try (Sink<Event<UUID, LazyEnvelope>> sink = createSink(TOPIC)) {
             // Populate Kafka before Graph starts: initial replay must survive poisoned history.
@@ -153,12 +164,22 @@ class DockerTestDistributionLifecycleMalformedEvent {
                 dlq.close();
             }
 
-            // Closing Graph flushes its application state so the assertion observes the persisted state file.
+            // The tracker publishes both valid distributions to the state file that the query filters read
+            String published = Files.readString(this.stateFile);
+            assertTrue(published.contains("\"before\":\"Registered\""), "State file should include the first action");
+            assertTrue(published.contains("\"after\":\"Registered\""),
+                       "State file should include the action after the malformed record");
+
+            // Stopping Graph closes its state store, so reopening it observes only what was persisted.
             this.module.serverStopped(this.server);
             this.module = null;
-            String state = Files.readString(this.stateFile);
-            assertTrue(state.contains(before.toString()), "The first valid action should be persisted");
-            assertTrue(state.contains(after.toString()), "The valid action after the malformed record should be persisted");
+            try (DistributionLifecycleStateStore persisted = new HibernateDistributionLifecycleStateStore(
+                    H2Configuration.prepareFileConnectionProperties(
+                            DatabaseConfiguration.builder().database(this.stateFile + ".hibernate").build(), null))) {
+                assertNotNull(persisted.getEvent(before), "The first valid action should be persisted");
+                assertNotNull(persisted.getEvent(after),
+                              "The valid action after the malformed record should be persisted");
+            }
         }
     }
 
@@ -167,6 +188,7 @@ class DockerTestDistributionLifecycleMalformedEvent {
         properties.setProperty(DISTRIBUTION_LIFECYCLE_ENABLED, "true");
         properties.setProperty(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, "true");
         properties.setProperty(DISTRIBUTION_LIFECYCLE_STATE_FILE, this.stateFile.toString());
+        properties.setProperty(DatabaseConfiguration.DB_NAME, this.stateFile + ".hibernate");
         properties.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_APP_ID, APPLICATION);
         properties.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_BOOTSTRAP_SERVERS,
                                KAFKA.getBootstrapServers());

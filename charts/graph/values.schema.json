@@ -123,12 +123,17 @@
                 },
                 "routeToNamedGraphs": {
                     "type": "boolean",
-                    "description": "Enable or disable routing to named graphs. When set to true, data will be routed into named graphs based on the Distribution-ID header set on the incoming Kafka events. This also enables the Distribution Lifecycle feature, setting the DISTRIBUTION_LIFECYCLE_ENABLED, DISTRIBUTION_LIFECYCLE_STATE_FILE and DISTRIBUTION_LIFECYCLE_LISTENER_THREADS environment variables.",
+                    "description": "Enable or disable routing to named graphs. When set to true, data will be routed into named graphs based on the Distribution-ID header set on the incoming Kafka events. This also enables the Distribution Lifecycle feature, setting the DISTRIBUTION_LIFECYCLE_ENABLED, DATABASE_NAME, DISTRIBUTION_LIFECYCLE_STATE_FILE and DISTRIBUTION_LIFECYCLE_LISTENER_THREADS environment variables.",
                     "default": false
                 },
                 "distributionLifecycle": {
                     "type": "object",
                     "properties": {
+                        "databaseName": {
+                            "type": "string",
+                            "description": "Dedicated H2 database base path for the lifecycle tracker.",
+                            "default": "/fuseki/databases/distribution-lifecycle-hibernate"
+                        },
                         "stateFile": {
                             "type": "string",
                             "description": "Path to the Distribution Lifecycle state file, which MUST be on a persistent volume. Only used when graph.routeToNamedGraphs is true.",
