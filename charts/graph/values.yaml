@@ -97,8 +97,9 @@ graph:
   # @key graph.routeToNamedGraphs Enable or disable routing to named graphs. When set to true, data will be routed into named graphs based on the Distribution-ID header set on the incoming Kafka events. This also enables the Distribution Lifecycle feature, setting the DISTRIBUTION_LIFECYCLE_ENABLED, DATABASE_NAME, DISTRIBUTION_LIFECYCLE_STATE_FILE and DISTRIBUTION_LIFECYCLE_LISTENER_THREADS environment variables.
   routeToNamedGraphs: false
   distributionLifecycle:
-    # @key graph.distributionLifecycle.stateFile Path to the Distribution Lifecycle state file, which MUST be on a persistent volume. Only used when graph.routeToNamedGraphs is true.
+    # @key graph.distributionLifecycle.databaseName H2 database base path for authoritative lifecycle state. MUST be on a persistent volume; H2 appends .mv.db. Only used when graph.routeToNamedGraphs is true.
     databaseName: "/fuseki/databases/distribution-lifecycle-hibernate"
+    # @key graph.distributionLifecycle.stateFile Path to the JSON file of current distribution states that the tracker publishes and query filtering reads. MUST be on a persistent volume. Only used when graph.routeToNamedGraphs is true.
     stateFile: "/fuseki/databases/distribution-lifecycle-state.json"
     # @key graph.distributionLifecycle.listenerThreads Number of threads used to fire Distribution Lifecycle listeners. MUST be greater than 1 so that a slow deletion does not block other listeners. Only used when graph.routeToNamedGraphs is true.
     listenerThreads: 4
