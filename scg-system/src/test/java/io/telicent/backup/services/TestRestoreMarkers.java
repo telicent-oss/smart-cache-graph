@@ -236,8 +236,7 @@ class TestRestoreMarkers {
 
     @Test
     void givenRestoreRefusedByPreRestoreCheck_whenFinished_thenNoMarkerIsWritten() throws Exception {
-        // A restore refused before the rollback point - here because another maintenance operation holds the dataset -
-        // never reaches the dataset at all, so it must not leave it looking half restored
+        // Held by other maintenance, so the restore never touches the dataset: it mustn't look half restored
         final var maintenance = io.telicent.core.DatasetMaintenanceRegistry.begin(
                 dataset, DAP_NAME, io.telicent.core.DatasetMaintenanceRegistry.MaintenanceOperation.BACKUP);
         assertTrue(maintenance.isPresent());

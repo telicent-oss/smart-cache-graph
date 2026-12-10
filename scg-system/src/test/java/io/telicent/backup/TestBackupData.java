@@ -619,8 +619,7 @@ public class TestBackupData {
         assertEquals(202, submitResponse.statusCode());
         Map job = waitForJob((String) convertToMap(submitResponse).get("job-id"));
         // then
-        // This pins down CURRENT behaviour: a restore that could not start still returns HTTP 200, so its job
-        // is reported as SUCCEEDED and only the result says it failed. If that becomes a non-2xx status this test will need to be updated.
+        // Pins down current behaviour: a restore that couldn't start still returns 200, so its job reports SUCCEEDED
         assertEquals("SUCCEEDED", job.get("status"));
         assertEquals(200, job.get(HTTP_STATUS));
         Map result = (Map) job.get(RESULT);
@@ -635,7 +634,6 @@ public class TestBackupData {
     public void givenBackupOfRealDataset_whenRestoreBackup_thenRollbackPointTakenAndDatasetRestored()
             throws IOException {
         // given
-        // a staged backup "1" of dataset "ds", and a server serving that dataset
         Path tdb = backupDirectory.resolve("1").resolve("ds").resolve("tdb");
         Files.createDirectories(tdb);
         Files.createFile(tdb.resolve("ds_backup.nq.gz"));
@@ -650,7 +648,6 @@ public class TestBackupData {
         assertTrue(((Map) result.get(BACKUP_SUCCESS)).containsKey("ds"), () -> GOT + result);
         Map dataset = (Map) result.get("ds");
         assertEquals(true, ((Map) dataset.get("tdb")).get(SUCCESS), () -> GOT + result);
-        // The rollback point covers the one dataset, and is taken before that dataset is restored
         assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
         assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
         String rollbackId = result.get(ROLLBACK_POINT_BACKUP_ID).toString();

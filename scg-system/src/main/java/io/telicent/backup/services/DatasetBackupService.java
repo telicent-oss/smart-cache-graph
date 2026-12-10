@@ -116,7 +116,6 @@ public class DatasetBackupService {
     private static final String START_TIME = "start-time";
     private static final String END_TIME = "end-time";
     private static final String VALIDATION_PATH_UNSUITABLE = "Validation path unsuitable: ";
-    // Failure reasons shared by backup, the pre-restore checks and restore
     private static final String RESTORE_PATH_UNSUITABLE = "Restore path unsuitable: ";
     private static final String DOES_NOT_EXIST = " does not exist";
     private static final String MAINTENANCE_IN_PROGRESS = "Another maintenance operation is already in progress.";
@@ -565,8 +564,7 @@ public class DatasetBackupService {
         String restorePath = restorePathResolved.toString();
         response.put("restorePath", restorePath);
 
-        // Cheap checks on the backup being restored from come first: if it is missing, or cannot be decrypted,
-        // the restore fails here without having taken a rollback point
+        // Fails on a missing or undecryptable backup before a rollback point backup would be carried out
         if (!checkPathExistsAndIsDir(restorePath) && !checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX)
                 && !checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX)) {
             response.put(REASON, RESTORE_PATH_UNSUITABLE + restorePath + "; no rollback point was taken");
@@ -577,19 +575,18 @@ public class DatasetBackupService {
         boolean decompressDir = false;
         try {
             if (checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX)) {
-                decompressDir = true;
                 unzipDirectory(restorePath + ZIP_SUFFIX, restorePath);
-            } else if (checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX)) {
                 decompressDir = true;
+            } else if (checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX)) {
                 final Path encZipFilePath = Path.of(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX);
                 final Path decryptedZipPath = Path.of(restorePath + ZIP_SUFFIX);
                 try {
                     encryptionUtils.decryptFile(encZipFilePath, decryptedZipPath);
                     LOG.debug("Successfully decrypted file: {} as {}", encZipFilePath, decryptedZipPath);
                     unzipDirectory(decryptedZipPath, Path.of(restorePath));
+                    decompressDir = true;
                 } finally {
-                    // Never leaves a (possibly partial) decrypted zip behind: a later restore would pick it up in
-                    // preference to the encrypted original
+                    // A leftover decrypted zip would be picked up by a later restore instead of the encrypted original
                     Files.deleteIfExists(decryptedZipPath);
                 }
             }
@@ -600,7 +597,6 @@ public class DatasetBackupService {
                 return;
             }
 
-            // Checks each dataset could be restored right now, including a probe of the Kafka pause handshake, released straight away
             final List<String> ready = probeRestorePreconditions(targets, response);
             if (ready.isEmpty()) {
                 response.put(REASON, "Pre-restore check failed; no rollback point was taken. "
@@ -761,6 +757,7 @@ public class DatasetBackupService {
         Map<String, String> loggingContext = MDC.getCopyOfContextMap();
         try {
             for (List<String> round : groupByDisjointConnectors(targets, this::connectorKeysOf)) {
+                throwIfInterrupted();
                 Map<String, Future<String>> probes = new LinkedHashMap<>();
                 for (String datasetName : round) {
                     probes.put(datasetName, executor.submit(() -> probeWithLoggingContext(datasetName,
@@ -773,11 +770,23 @@ public class DatasetBackupService {
                     }
                 }
             }
+            throwIfInterrupted();
             return true;
         } catch (InterruptedException e) {
             executor.shutdownNow();
             Thread.currentThread().interrupt();
             return false;
+        }
+    }
+
+    /**
+     * Throws if the current thread has been interrupted, clearing its interrupt status as an interrupted wait would
+     *
+     * @throws InterruptedException If the current thread has been interrupted
+     */
+    private static void throwIfInterrupted() throws InterruptedException {
+        if (Thread.interrupted()) {
+            throw new InterruptedException();
         }
     }
 

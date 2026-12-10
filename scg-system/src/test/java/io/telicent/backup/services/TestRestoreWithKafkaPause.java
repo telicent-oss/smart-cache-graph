@@ -89,6 +89,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -316,8 +317,7 @@ public class TestRestoreWithKafkaPause {
     }
 
     // -----------------------------------------------------------------------------------
-    // Pre-restore checks: a restore that cannot start must fail BEFORE the rollback point
-    // backup is taken, and ingest must not be held paused while it is.
+    // Pre-restore checks
     // -----------------------------------------------------------------------------------
 
     @Test
@@ -346,7 +346,6 @@ public class TestRestoreWithKafkaPause {
                          "No rollback point backup may be taken");
             assertEquals(before, backupDirEntries(), "No rollback point backup may be written");
             assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
-            // The probe paused once, and released that pause again
             verify(projector, times(1)).requestPause();
             verify(projector, times(1)).requestResume();
         } finally {
@@ -390,7 +389,7 @@ public class TestRestoreWithKafkaPause {
     @Test
     public void givenSecondDatasetCannotPause_whenRestoreDatasets_thenFirstIsRolledBackAndRestored()
             throws Exception {
-        // Given -- two datasets; the one the restore reaches second cannot pause
+        // Given
         addSecondDataset(OTHER_NAME);
         List<String> order = restoreOrder();
         String first = order.get(0);
@@ -408,11 +407,9 @@ public class TestRestoreWithKafkaPause {
             // Then
             assertFalse(resultNode.path(SUCCESS).asBoolean(true), "One dataset failed, so the restore did");
             assertTrue(resultNode.has(ROLLBACK_POINT_BACKUP_ID), "A dataset was ready, so roll back point");
-            // The rollback point covers only the dataset actually restored
             assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
             assertTrue(resultNode.path(BACKUP_SUCCESS).has(first), GOT + resultNode);
             assertFalse(resultNode.path(BACKUP_SUCCESS).has(second), GOT + resultNode);
-            // ...which is restored, while the other is reported as failed by the pre-restore check
             assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
             assertTrue(resultNode.path(first).path("tdb").path(SUCCESS).asBoolean(false), GOT + resultNode);
             assertFalse(resultNode.path(second).path(SUCCESS).asBoolean(true));
@@ -427,7 +424,7 @@ public class TestRestoreWithKafkaPause {
     @Test
     public void givenFirstDatasetCannotPause_whenRestoreDatasets_thenRestSkippedWithoutRollbackPoint()
             throws Exception {
-        // Given -- two datasets; the one the restore reaches first cannot pause
+        // Given
         addSecondDataset(OTHER_NAME);
         List<String> order = restoreOrder();
         String first = order.get(0);
@@ -440,7 +437,7 @@ public class TestRestoreWithKafkaPause {
             // When
             cut.restoreDatasets("1", resultNode);
 
-            // Then -- as when a dataset cannot start its restore, the datasets after it are skipped
+            // Then
             assertFalse(resultNode.path(SUCCESS).asBoolean(true), GOT + resultNode);
             assertFalse(resultNode.has(ROLLBACK_POINT_BACKUP_ID), "Nothing to restore, so no roll back point");
             assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
@@ -458,7 +455,7 @@ public class TestRestoreWithKafkaPause {
 
     @Test
     public void givenFirstDatasetCannotStartItsRestore_whenRestoreDatasets_thenRestSkipped() throws Exception {
-        // Given -- both pass the pre-restore check, but the first then cannot pause for the restore proper
+        // Given -- the first passes its check, then cannot pause for the restore proper
         addSecondDataset(OTHER_NAME);
         List<String> order = restoreOrder();
         String first = order.get(0);
@@ -491,7 +488,7 @@ public class TestRestoreWithKafkaPause {
     @Test
     public void givenMiddleOfThreeDatasetsCannotPause_whenRestoreDatasets_thenFirstRestoredAndLastSkipped()
             throws Exception {
-        // Given -- three datasets; the one the restore reaches second cannot pause
+        // Given
         addDatasets(OTHER_NAME, THIRD_NAME);
         List<String> order = restoreOrder();
         String first = order.get(0);
@@ -506,7 +503,7 @@ public class TestRestoreWithKafkaPause {
             // When
             cut.restoreDatasets("1", resultNode);
 
-            // Then -- the rollback point covers only the dataset before the failure, which is restored
+            // Then
             assertFalse(resultNode.path(SUCCESS).asBoolean(true), GOT + resultNode);
             assertTrue(resultNode.has(ROLLBACK_POINT_BACKUP_ID), GOT + resultNode);
             assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
@@ -515,7 +512,6 @@ public class TestRestoreWithKafkaPause {
             assertFalse(resultNode.path(BACKUP_SUCCESS).has(last), GOT + resultNode);
             assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
             assertTrue(resultNode.path(first).path("tdb").path(SUCCESS).asBoolean(false), GOT + resultNode);
-            // ...the failing one is reported, and the one after it is skipped
             assertTrue(resultNode.path(middle).path(REASON).asText().startsWith("Pre-restore check: "),
                        GOT + resultNode);
             assertFalse(resultNode.has(last), "A skipped dataset is not reported, got: " + resultNode);
@@ -527,7 +523,7 @@ public class TestRestoreWithKafkaPause {
     @Test
     public void givenDatasetSkippedAfterFailedCheck_whenRestoreDatasets_thenItsCheckPauseWasReleased()
             throws Exception {
-        // Given -- every dataset is checked, so one that is then skipped has still had its ingest paused
+        // Given -- every dataset is checked, so even a skipped one was paused by its check
         addSecondDataset(OTHER_NAME);
         List<String> order = restoreOrder();
         registerDrivers("/" + order.get(0), mockDriverFor(projectorAtPausePoint(false)));
@@ -539,7 +535,7 @@ public class TestRestoreWithKafkaPause {
             // When
             cut.restoreDatasets("1", resultNode);
 
-            // Then -- its ingest was resumed after the check, since no restore will resume it
+            // Then
             assertFalse(resultNode.has(order.get(1)), GOT + resultNode);
             verify(skipped, times(1)).requestPause();
             verify(skipped, times(1)).requestResume();
@@ -551,7 +547,7 @@ public class TestRestoreWithKafkaPause {
     @Test
     public void givenMiddleOfThreeDatasetsCannotStartItsRestore_whenRestoreDatasets_thenFirstRestoredAndLastSkipped()
             throws Exception {
-        // Given -- all three pass their checks, but the second then cannot pause for the restore proper
+        // Given -- the second passes its check, then cannot pause for the restore proper
         addDatasets(OTHER_NAME, THIRD_NAME);
         List<String> order = restoreOrder();
         String first = order.get(0);
@@ -587,8 +583,8 @@ public class TestRestoreWithKafkaPause {
 
     @Test
     public void givenFirstDatasetsRequestsDoNotDrain_whenRestoreDatasets_thenRestSkipped() throws Exception {
-        // Given -- two managed datasets; a request on the first in restore order never finishes. Draining requests
-        // is not part of the pre-restore check, so this only shows when the restore proper starts.
+        // Given -- a request on the first dataset never finishes. Draining isn't part of the pre-restore check, so
+        // this only fails once the restore proper starts
         Map<String, DatasetGraphSwitchable> datasets = managedDatasets(OTHER_NAME);
         List<String> order = restoreOrder();
         String first = order.get(0);
@@ -617,7 +613,7 @@ public class TestRestoreWithKafkaPause {
 
     @Test
     public void givenBackupIdOutsideTheBackupsDirectory_whenRestoreDatasets_thenRefusedBeforeTouchingAnything() {
-        // Given -- ids (and a dataset part) that would reach outside the backups directory, or aren't a backup id
+        // Given
         for (String restoreId : List.of("../etc", "..", "1/../../etc", "a\\b", "1 2", "1/..")) {
             ObjectNode result = OBJECT_MAPPER.createObjectNode();
             DatasetBackupService_Test.clear();
@@ -728,7 +724,6 @@ public class TestRestoreWithKafkaPause {
     @Test
     public void givenUndecryptableBackup_whenRestoreDatasets_thenFailsWithoutRollbackPoint() throws Exception {
         // Given
-        // encryption enabled, and a backup that is not valid PGP
         Path keys = generateKeys();
         DatasetBackupService encrypted = encryptedService(keys);
         Files.write(baseDir.resolve("2.zip.enc"), "definitely not PGP".getBytes(StandardCharsets.UTF_8));
@@ -746,9 +741,29 @@ public class TestRestoreWithKafkaPause {
     }
 
     @Test
+    public void givenUndecryptableBackupAndUncompressedCopy_whenRestoreDatasets_thenUncompressedCopyKept()
+            throws Exception {
+        // Given
+        Path keys = generateKeys();
+        DatasetBackupService encrypted = encryptedService(keys);
+        Path existing = Files.createDirectories(baseDir.resolve("4"));
+        Path marker = Files.createFile(existing.resolve("marker"));
+        Files.write(baseDir.resolve("4.zip.enc"), "definitely not PGP".getBytes(StandardCharsets.UTF_8));
+
+        try {
+            // When
+            assertThrows(Exception.class, () -> encrypted.restoreDatasets("4", resultNode));
+
+            // Then
+            assertTrue(Files.exists(marker), "The uncompressed backup must survive a failed decryption");
+        } finally {
+            deleteRecursively(keys);
+        }
+    }
+
+    @Test
     public void givenEncryptedBackup_whenRestoreDatasets_thenDecryptedBeforeTheChecks() throws Exception {
         // Given
-        // an encrypted backup of a dataset this server doesn't have, so its check fails
         Path keys = generateKeys();
         DatasetBackupService encrypted = encryptedService(keys);
         Path staging = Files.createDirectories(baseDir.resolve("staging").resolve(UNKNOWN_DATASET).resolve("tdb"));
@@ -767,8 +782,7 @@ public class TestRestoreWithKafkaPause {
             encrypted.restoreDatasets("3", resultNode);
 
             // Then
-            // the dataset inside the archive was found, so it was decrypted and unzipped; its check then failed, so
-            // no rollback point was taken, and no decrypted zip is left behind
+            // reaching the dataset's check shows the archive was decrypted and unzipped first
             assertTrue(resultNode.path(REASON).asText().contains(UNKNOWN_DATASET_DOES_NOT_EXIST),
                        GOT + resultNode);
             assertFalse(resultNode.has(ROLLBACK_POINT_BACKUP_ID));
@@ -816,7 +830,9 @@ public class TestRestoreWithKafkaPause {
 
     @Test
     public void givenInterrupted_whenRestoreDatasets_thenEveryCheckFailsWithoutRollbackPoint() throws Exception {
-        // Given
+        // Given -- a projector that would pause straight away, so its probe could finish before anything waits on it
+        FusekiProjector projector = projectorAtPausePoint(true);
+        registerDrivers(DAP_NAME, mockDriverFor(projector));
         Thread.currentThread().interrupt();
         boolean stillInterrupted;
         try {
@@ -832,6 +848,8 @@ public class TestRestoreWithKafkaPause {
                      resultNode.path(DATASET_NAME).path(REASON).asText());
         assertFalse(resultNode.has(ROLLBACK_POINT_BACKUP_ID));
         assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
+        // the interrupt is noticed before any probe is started, rather than only if a probe is still running
+        verify(projector, never()).requestPause();
     }
 
     @Test
@@ -847,7 +865,6 @@ public class TestRestoreWithKafkaPause {
     @Test
     public void givenMaintenanceInProgress_whenRestoreDataset_thenFails() throws Exception {
         // Given
-        // a managed dataset that another maintenance operation holds
         DatasetGraphSwitchable switchable = managedDataset();
         DatasetMaintenanceRegistry.MaintenanceHandle compaction =
                 DatasetMaintenanceRegistry.begin(switchable, DAP_NAME,
@@ -886,7 +903,6 @@ public class TestRestoreWithKafkaPause {
     public void givenResumeFailsAfterProbe_whenRestoreDatasets_thenReportedAsResumeFailureWithoutRollbackPoint()
             throws Exception {
         // Given
-        // the projector pauses fine, but resuming it again throws
         FusekiProjector projector = mock(FusekiProjector.class);
         when(projector.isAtPausePoint()).thenReturn(true);
         doThrow(new IllegalStateException("resume broke")).when(projector).requestResume();
@@ -911,10 +927,8 @@ public class TestRestoreWithKafkaPause {
     @Test
     public void givenManagedDataset_whenProbing_thenDatasetClaimedWithoutBlockingRequests() throws Exception {
         // Given
-        // a dataset the maintenance registry manages
         DatasetGraphSwitchable switchable = managedDataset();
 
-        // ... and a projector that, on the probe's pause, records what the maintenance registry allows
         List<String> observed = Collections.synchronizedList(new ArrayList<>());
         FusekiProjector projector = mock(FusekiProjector.class);
         when(projector.isAtPausePoint()).thenReturn(true);
@@ -949,7 +963,7 @@ public class TestRestoreWithKafkaPause {
     }
 
     // -----------------------------------------------------------------------------------
-    // Probing datasets in parallel, except where their projectors overlap
+    // Parallel probes
     // -----------------------------------------------------------------------------------
 
     @Test
@@ -1019,7 +1033,6 @@ public class TestRestoreWithKafkaPause {
         }
 
         // Then
-        // the probe's pause ran on a probe thread with the request ID, as did the restore proper's own
         assertEquals(2, seen.size(), GOT + seen);
         assertTrue(seen.get(0).startsWith("restore-probe-") && seen.get(0).endsWith("=req-123"), GOT + seen);
         assertTrue(seen.get(1).endsWith("=req-123"), GOT + seen);
@@ -1028,8 +1041,7 @@ public class TestRestoreWithKafkaPause {
     @Test
     public void givenTwoDatasetsSharingAProjector_whenRestoreDatasets_thenNeverProbedAtTheSameTime() throws Exception {
         // Given
-        // a second dataset nested under the first, and a projector writing into the nested one, which pausing
-        // either dataset pauses
+        // a nested dataset, with a projector that pausing either dataset pauses
         String nestedDapName = DAP_NAME + "/sub";
         String nestedName = "nested-ds";
         Path nestedTdb = baseDir.resolve("1").resolve(nestedName).resolve("tdb");
@@ -1044,7 +1056,7 @@ public class TestRestoreWithKafkaPause {
         when(connector.getDatasetName()).thenReturn(nestedDapName);
         FKRegistry.get().register(List.of("nested-topic"), connector);
 
-        // ... whose probe pause waits (briefly) for another probe to pause it too, which must never happen
+        // ... which waits briefly for a concurrent probe of the other dataset, which must never come
         CyclicBarrier bothProbing = new CyclicBarrier(2);
         List<String> met = Collections.synchronizedList(new ArrayList<>());
         registerDrivers(nestedDapName, mockDriverFor(barrierProjector(bothProbing, 2, Duration.ofMillis(500), met)));
@@ -1055,8 +1067,8 @@ public class TestRestoreWithKafkaPause {
 
             // Then
             assertEquals(List.of(), met, "Datasets sharing a projector must not be probed at the same time");
-            // Both still pass their probes, one after the other (the nested dataset's backup file is named after its
-            // data access point, so is not staged here; only the probes matter to this test)
+            // Only the probes are checked: the nested dataset's backup file is named after its data access point, so
+            // isn't staged here
             for (String name : List.of(DATASET_NAME, nestedName)) {
                 assertFalse(resultNode.path(name).path(REASON).asText().startsWith("Pre-restore check"),
                             "Probe of " + name + " should pass, got: " + resultNode.path(name));

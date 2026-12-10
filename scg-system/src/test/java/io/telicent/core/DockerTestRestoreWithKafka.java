@@ -102,10 +102,8 @@ public class DockerTestRestoreWithKafka {
 
     @BeforeEach
     void setup() throws IOException {
-        // A restore also restores the connector's Kafka offsets, taking the HIGHEST offset recorded for each partition
-        // across every consumer group in the backed up state file. That file (shared with other tests, and kept
-        // between runs) holds offsets from earlier runs against topics that have since been recreated, which would
-        // send the consumer past the end of this run's fresh topic. So start from a clean one.
+        // A restore takes the highest offset per partition from the backed up state file. Offsets left there by
+        // earlier runs, against since-recreated topics, would put the consumer past the end of this run's topic
         Files.deleteIfExists(Path.of(STATE_FILE));
         if (KAFKA == null) {
             KAFKA = new BasicKafkaTestCluster();
@@ -136,16 +134,12 @@ public class DockerTestRestoreWithKafka {
     @Test
     void givenDatasetFedByKafka_whenRestoreBackup_thenRollbackPointTakenAndDatasetRestored() throws Exception {
         // Given
-        // data ingested through Kafka, then backed up
         server = TestSmartCacheGraphIntegration.launchServer(SCG_CQRS_CONFIG);
 
         // When
-        // restoring it, through the endpoint, while the connector is live
         Map<?, ?> restore = backupAndRestore();
 
         // Then
-        // the pre-restore probe pause and the real pause both went through against the real projector, so a
-        // rollback point was taken and the dataset restored
         assertEquals(true, restore.get("success"), () -> "Restore should succeed: " + restore);
         assertNotNull(restore.get("rollback-point-backup-id"), () -> "Rollback point expected: " + restore);
         assertTrue(((Map<?, ?>) restore.get("backup-success")).containsKey(DATASET_NAME),
@@ -167,11 +161,9 @@ public class DockerTestRestoreWithKafka {
         assertEquals(true, restore.get("success"), () -> "Restore should succeed: " + restore);
 
         // When
-        // new data is sent through Kafka after the restore
         insertViaKafka("after-restore");
 
         // Then
-        // it is applied, i.e. ingest was resumed after both the probe pause and the restore's own pause
         awaitVisible("after-restore");
     }
 
