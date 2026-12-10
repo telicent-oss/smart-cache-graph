@@ -84,6 +84,10 @@ restore are in progress, dataset-backed requests are rejected with HTTP `503 Ser
 before they attempt to open a transaction. Health check and other control endpoints such as
 `/$/ping` remain available during maintenance.
 
+Before a restore takes its rollback point backup, it briefly claims each dataset in the backup to check that
+the dataset can be restored. This pre-restore check rejects no requests, but other maintenance, such as
+compaction, can't start on the dataset while it runs.
+
 ### RO Compaction
 
 RO means read-only: queries remain available while the compacted copy is built, and writes and
@@ -175,7 +179,8 @@ Possible per-dataset outcomes are:
 - `SKIPPED_PREVIOUSLY_COMPACTED`
 - `SKIPPED_LOCK_CONTENTION` (the dataset couldn't be compacted safely right now, e.g. ingest didn't pause, or queries
   didn't finish in time for the switch-over; try again later)
-- `SKIPPED_MAINTENANCE_IN_PROGRESS` (a compaction, backup or restore of the dataset is already running)
+- `SKIPPED_MAINTENANCE_IN_PROGRESS` (a compaction, backup, restore or pre-restore check of the dataset is already
+  running)
 - `SKIPPED_INSUFFICIENT_DISK_SPACE` (not enough free space for the compacted copy)
 - `SKIPPED_NOT_TDB2`
 
