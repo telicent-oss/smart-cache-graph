@@ -593,7 +593,7 @@ public class DatasetBackupService {
             // Checks each dataset could be restored right now, including a probe of the Kafka pause handshake, released straight away
             final List<String> ready = probeRestorePreconditions(targets, response);
             if (ready.isEmpty()) {
-                response.put(REASON, "Pre-restore checks failed for all datasets; no rollback point was taken. "
+                response.put(REASON, "Pre-restore check failed; no rollback point was taken. "
                                      + summariseFailures(targets, response));
                 response.put(SUCCESS, false);
                 response.put(BACKUP_SUCCESS, false);
@@ -666,27 +666,36 @@ public class DatasetBackupService {
      * Not checked: whether in-flight requests finish in time ({@link #REQUEST_DRAIN_TIMEOUT}). That would mean
      * blocking new requests for the whole rollback point backup, so the restore can still abort on it later.
      * </p>
+     * <p>
+     * As when a dataset cannot start its restore (see {@link #restoreAvailableDatasets(String, List, List,
+     * ObjectNode)}), the first dataset that fails its check stops the datasets after it, in target order: they are
+     * neither restored nor reported. Only the datasets before it are ready.
+     * </p>
      *
      * @param targets  Datasets the restore would apply
-     * @param response Restore response, given a failed per-dataset entry for each dataset that is not ready
-     * @return The datasets that passed every check, in order
+     * @param response Restore response, given a failed per-dataset entry for the first dataset that is not ready
+     * @return The datasets before the first one to fail its check, in order
      */
     private List<String> probeRestorePreconditions(List<String> targets, ObjectNode response) {
         Map<String, String> failures = runProbes(targets);
         List<String> ready = new ArrayList<>();
         for (String datasetName : targets) {
             String failure = failures.get(datasetName);
-            if (failure == null) {
-                LOG.info("[RESTORE] Pre-restore check passed for dataset {}", datasetName);
-                ready.add(datasetName);
-            } else {
+            if (failure != null) {
                 LOG.warn("[RESTORE] Pre-restore check failed for dataset {}: {}", datasetName, failure);
                 ObjectNode datasetNode = OBJECT_MAPPER.createObjectNode();
                 datasetNode.put(DATASET_NAME, datasetName);
                 datasetNode.put(REASON, "Pre-restore check: " + failure);
                 datasetNode.put(SUCCESS, false);
                 response.set(datasetName, datasetNode);
+                List<String> skipped = targets.subList(targets.indexOf(datasetName) + 1, targets.size());
+                if (!skipped.isEmpty()) {
+                    LOG.warn("[RESTORE] Skipping the datasets after {}: {}", datasetName, skipped);
+                }
+                break;
             }
+            LOG.info("[RESTORE] Pre-restore check passed for dataset {}", datasetName);
+            ready.add(datasetName);
         }
         return ready;
     }
@@ -905,19 +914,24 @@ public class DatasetBackupService {
     /**
      * Summarises the per-dataset failure reasons recorded in a restore response
      *
-     * @param datasets Datasets to summarise
+     * @param datasets Datasets to summarise; those without an entry in the response (skipped) are left out
      * @param response Restore response
      * @return Summary, e.g. {@code knowledge: <reason>; ontology: <reason>}
      */
     private static String summariseFailures(List<String> datasets, ObjectNode response) {
         return datasets.stream()
+                       .filter(response::has)
                        .map(name -> name + ": " + response.path(name).path(REASON).asText("unknown"))
                        .collect(Collectors.joining("; "));
     }
 
     /**
-     * Restores the datasets that passed the pre-restore checks. The others already carry a failed per-dataset entry,
-     * and make the restore as a whole unsuccessful.
+     * Restores the datasets that passed the pre-restore checks, in order. Any not ready make the restore as a whole
+     * unsuccessful.
+     * <p>
+     * A dataset that cannot start its restore (see {@link #restoreDataset(String, String, ObjectNode)} returning
+     * false) stops the datasets after it, which are neither restored nor reported.
+     * </p>
      *
      * @param restorePath Directory of the backup being restored
      * @param targets     All datasets the restore was asked to apply
@@ -926,12 +940,11 @@ public class DatasetBackupService {
      */
     private void restoreAvailableDatasets(String restorePath, List<String> targets, List<String> ready,
                                           ObjectNode response) {
-        boolean successSoFar = ready.size() == targets.size();
+        boolean successSoFar = true;
         for (String datasetName : ready) {
-            // restore first, so that one dataset failing does not skip the rest
-            successSoFar = restoreDataset(restorePath, datasetName, response) && successSoFar;
+            successSoFar = successSoFar && restoreDataset(restorePath, datasetName, response);
         }
-        response.put(SUCCESS, successSoFar);
+        response.put(SUCCESS, successSoFar && ready.size() == targets.size());
     }
 
     static Duration KAFKA_PAUSE_TIMEOUT = Duration.ofSeconds(30);

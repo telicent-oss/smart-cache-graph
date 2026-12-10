@@ -102,6 +102,8 @@ public class TestRestoreWithKafkaPause {
     private static final String ROLLBACK_POINT_BACKUP_ID = "rollback-point-backup-id";
     private static final String GOT = "Got: ";
     private static final String BACKUP_FILE_SUFFIX = "_backup.nq.gz";
+    private static final String OTHER_NAME = "other-ds";
+    private static final String THIRD_NAME = "third-ds";
     private static final String PAUSE = "pause";
     private static final String RESUME = "resume";
     private static final String RESTORE_SHOULD_SUCCEED = "Restore should succeed: ";
@@ -385,27 +387,17 @@ public class TestRestoreWithKafkaPause {
     }
 
     @Test
-    public void givenOneOfTwoDatasetsCannotPause_whenRestoreDatasets_thenOtherIsRolledBackAndRestored()
+    public void givenSecondDatasetCannotPause_whenRestoreDatasets_thenFirstIsRolledBackAndRestored()
             throws Exception {
-        // Given
-        String otherName = "other-ds";
-        String otherDapName = "/" + otherName;
-        Path otherTdb = baseDir.resolve("1").resolve(otherName).resolve("tdb");
-        Files.createDirectories(otherTdb);
-        Files.createFile(otherTdb.resolve(otherName + BACKUP_FILE_SUFFIX));
-        DataAccessPoint dap = mockRegistry.get(DAP_NAME);
-        DataAccessPoint otherDap = new DataAccessPoint(otherDapName,
-                                                       DataService.newBuilder()
-                                                                  .dataset(DatasetGraphFactory.createTxnMem())
-                                                                  .build());
-        when(mockRegistry.accessPoints()).thenReturn(List.of(dap, otherDap));
-
-        FusekiProjector ready = mock(FusekiProjector.class);
-        when(ready.isAtPausePoint()).thenReturn(true);
-        registerDrivers(DAP_NAME, mockDriverFor(ready));
-        FusekiProjector stuck = mock(FusekiProjector.class);
-        when(stuck.isAtPausePoint()).thenReturn(false);
-        registerDrivers(otherDapName, mockDriverFor(stuck));
+        // Given -- two datasets; the one the restore reaches second cannot pause
+        addSecondDataset(OTHER_NAME);
+        List<String> order = restoreOrder();
+        String first = order.get(0);
+        String second = order.get(1);
+        FusekiProjector ready = projectorAtPausePoint(true);
+        registerDrivers("/" + first, mockDriverFor(ready));
+        FusekiProjector stuck = projectorAtPausePoint(false);
+        registerDrivers("/" + second, mockDriverFor(stuck));
 
         Duration originalTimeout = setPauseTimeoutForTest(Duration.ofMillis(200));
         try {
@@ -414,22 +406,274 @@ public class TestRestoreWithKafkaPause {
 
             // Then
             assertFalse(resultNode.path(SUCCESS).asBoolean(true), "One dataset failed, so the restore did");
-            assertTrue(resultNode.has(ROLLBACK_POINT_BACKUP_ID), "Some datasets were ready, so roll back point");
+            assertTrue(resultNode.has(ROLLBACK_POINT_BACKUP_ID), "A dataset was ready, so roll back point");
             // The rollback point covers only the dataset actually restored
             assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
-            assertTrue(resultNode.path(BACKUP_SUCCESS).has(DATASET_NAME), GOT + resultNode);
-            assertFalse(resultNode.path(BACKUP_SUCCESS).has(otherName), GOT + resultNode);
+            assertTrue(resultNode.path(BACKUP_SUCCESS).has(first), GOT + resultNode);
+            assertFalse(resultNode.path(BACKUP_SUCCESS).has(second), GOT + resultNode);
             // ...which is restored, while the other is reported as failed by the pre-restore check
             assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
-            assertTrue(resultNode.path(DATASET_NAME).path("tdb").path(SUCCESS).asBoolean(false),
-                       GOT + resultNode);
-            assertFalse(resultNode.path(otherName).path(SUCCESS).asBoolean(true));
-            assertTrue(resultNode.path(otherName).path(REASON).asText().startsWith("Pre-restore check: "));
+            assertTrue(resultNode.path(first).path("tdb").path(SUCCESS).asBoolean(false), GOT + resultNode);
+            assertFalse(resultNode.path(second).path(SUCCESS).asBoolean(true));
+            assertTrue(resultNode.path(second).path(REASON).asText().startsWith("Pre-restore check: "));
             verify(stuck, times(1)).requestPause();
             verify(stuck, times(1)).requestResume();
         } finally {
             setPauseTimeoutForTest(originalTimeout);
         }
+    }
+
+    @Test
+    public void givenFirstDatasetCannotPause_whenRestoreDatasets_thenRestSkippedWithoutRollbackPoint()
+            throws Exception {
+        // Given -- two datasets; the one the restore reaches first cannot pause
+        addSecondDataset(OTHER_NAME);
+        List<String> order = restoreOrder();
+        String first = order.get(0);
+        String second = order.get(1);
+        registerDrivers("/" + first, mockDriverFor(projectorAtPausePoint(false)));
+        registerDrivers("/" + second, mockDriverFor(projectorAtPausePoint(true)));
+
+        Duration originalTimeout = setPauseTimeoutForTest(Duration.ofMillis(200));
+        try {
+            // When
+            cut.restoreDatasets("1", resultNode);
+
+            // Then -- as when a dataset cannot start its restore, the datasets after it are skipped
+            assertFalse(resultNode.path(SUCCESS).asBoolean(true), GOT + resultNode);
+            assertFalse(resultNode.has(ROLLBACK_POINT_BACKUP_ID), "Nothing to restore, so no roll back point");
+            assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
+            assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
+            assertTrue(resultNode.path(first).path(REASON).asText().startsWith("Pre-restore check: "),
+                       GOT + resultNode);
+            assertFalse(resultNode.has(second), "A skipped dataset is not reported, got: " + resultNode);
+            String reason = resultNode.path(REASON).asText();
+            assertTrue(reason.contains("no rollback point was taken") && reason.contains(first), GOT + reason);
+            assertFalse(reason.contains(second), GOT + reason);
+        } finally {
+            setPauseTimeoutForTest(originalTimeout);
+        }
+    }
+
+    @Test
+    public void givenFirstDatasetCannotStartItsRestore_whenRestoreDatasets_thenRestSkipped() throws Exception {
+        // Given -- both pass the pre-restore check, but the first then cannot pause for the restore proper
+        addSecondDataset(OTHER_NAME);
+        List<String> order = restoreOrder();
+        String first = order.get(0);
+        String second = order.get(1);
+        FusekiProjector pausesOnlyOnce = mock(FusekiProjector.class);
+        when(pausesOnlyOnce.isAtPausePoint()).thenReturn(true, false);
+        registerDrivers("/" + first, mockDriverFor(pausesOnlyOnce));
+        registerDrivers("/" + second, mockDriverFor(projectorAtPausePoint(true)));
+
+        Duration originalTimeout = setPauseTimeoutForTest(Duration.ofMillis(200));
+        try {
+            // When
+            cut.restoreDatasets("1", resultNode);
+
+            // Then
+            assertFalse(resultNode.path(SUCCESS).asBoolean(true), GOT + resultNode);
+            assertTrue(resultNode.has(ROLLBACK_POINT_BACKUP_ID), "Both were ready, so roll back point");
+            assertEquals(2, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
+            assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB),
+                         "The dataset after the one that could not start must be skipped, got: " + resultNode);
+            assertFalse(resultNode.path(first).path(SUCCESS).asBoolean(true), GOT + resultNode);
+            assertFalse(resultNode.path(first).path(REASON).asText().startsWith("Pre-restore check: "),
+                        GOT + resultNode);
+            assertFalse(resultNode.has(second), "A skipped dataset is not reported, got: " + resultNode);
+        } finally {
+            setPauseTimeoutForTest(originalTimeout);
+        }
+    }
+
+    @Test
+    public void givenMiddleOfThreeDatasetsCannotPause_whenRestoreDatasets_thenFirstRestoredAndLastSkipped()
+            throws Exception {
+        // Given -- three datasets; the one the restore reaches second cannot pause
+        addDatasets(OTHER_NAME, THIRD_NAME);
+        List<String> order = restoreOrder();
+        String first = order.get(0);
+        String middle = order.get(1);
+        String last = order.get(2);
+        registerDrivers("/" + first, mockDriverFor(projectorAtPausePoint(true)));
+        registerDrivers("/" + middle, mockDriverFor(projectorAtPausePoint(false)));
+        registerDrivers("/" + last, mockDriverFor(projectorAtPausePoint(true)));
+
+        Duration originalTimeout = setPauseTimeoutForTest(Duration.ofMillis(200));
+        try {
+            // When
+            cut.restoreDatasets("1", resultNode);
+
+            // Then -- the rollback point covers only the dataset before the failure, which is restored
+            assertFalse(resultNode.path(SUCCESS).asBoolean(true), GOT + resultNode);
+            assertTrue(resultNode.has(ROLLBACK_POINT_BACKUP_ID), GOT + resultNode);
+            assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB));
+            assertTrue(resultNode.path(BACKUP_SUCCESS).has(first), GOT + resultNode);
+            assertFalse(resultNode.path(BACKUP_SUCCESS).has(middle), GOT + resultNode);
+            assertFalse(resultNode.path(BACKUP_SUCCESS).has(last), GOT + resultNode);
+            assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
+            assertTrue(resultNode.path(first).path("tdb").path(SUCCESS).asBoolean(false), GOT + resultNode);
+            // ...the failing one is reported, and the one after it is skipped
+            assertTrue(resultNode.path(middle).path(REASON).asText().startsWith("Pre-restore check: "),
+                       GOT + resultNode);
+            assertFalse(resultNode.has(last), "A skipped dataset is not reported, got: " + resultNode);
+        } finally {
+            setPauseTimeoutForTest(originalTimeout);
+        }
+    }
+
+    @Test
+    public void givenDatasetSkippedAfterFailedCheck_whenRestoreDatasets_thenItsCheckPauseWasReleased()
+            throws Exception {
+        // Given -- every dataset is checked, so one that is then skipped has still had its ingest paused
+        addSecondDataset(OTHER_NAME);
+        List<String> order = restoreOrder();
+        registerDrivers("/" + order.get(0), mockDriverFor(projectorAtPausePoint(false)));
+        FusekiProjector skipped = projectorAtPausePoint(true);
+        registerDrivers("/" + order.get(1), mockDriverFor(skipped));
+
+        Duration originalTimeout = setPauseTimeoutForTest(Duration.ofMillis(200));
+        try {
+            // When
+            cut.restoreDatasets("1", resultNode);
+
+            // Then -- its ingest was resumed after the check, since no restore will resume it
+            assertFalse(resultNode.has(order.get(1)), GOT + resultNode);
+            verify(skipped, times(1)).requestPause();
+            verify(skipped, times(1)).requestResume();
+        } finally {
+            setPauseTimeoutForTest(originalTimeout);
+        }
+    }
+
+    @Test
+    public void givenMiddleOfThreeDatasetsCannotStartItsRestore_whenRestoreDatasets_thenFirstRestoredAndLastSkipped()
+            throws Exception {
+        // Given -- all three pass their checks, but the second then cannot pause for the restore proper
+        addDatasets(OTHER_NAME, THIRD_NAME);
+        List<String> order = restoreOrder();
+        String first = order.get(0);
+        String middle = order.get(1);
+        String last = order.get(2);
+        FusekiProjector pausesOnlyOnce = mock(FusekiProjector.class);
+        when(pausesOnlyOnce.isAtPausePoint()).thenReturn(true, false);
+        FusekiProjector lastProjector = projectorAtPausePoint(true);
+        registerDrivers("/" + first, mockDriverFor(projectorAtPausePoint(true)));
+        registerDrivers("/" + middle, mockDriverFor(pausesOnlyOnce));
+        registerDrivers("/" + last, mockDriverFor(lastProjector));
+
+        Duration originalTimeout = setPauseTimeoutForTest(Duration.ofMillis(200));
+        try {
+            // When
+            cut.restoreDatasets("1", resultNode);
+
+            // Then
+            assertFalse(resultNode.path(SUCCESS).asBoolean(true), GOT + resultNode);
+            assertEquals(3, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB),
+                         "All three were ready, so all are in the rollback point");
+            assertEquals(1, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
+            assertTrue(resultNode.path(first).path("tdb").path(SUCCESS).asBoolean(false), GOT + resultNode);
+            assertFalse(resultNode.path(middle).path(SUCCESS).asBoolean(true), GOT + resultNode);
+            assertFalse(resultNode.has(last), "A skipped dataset is not reported, got: " + resultNode);
+            // the last one was only paused for its check
+            verify(lastProjector, times(1)).requestPause();
+            verify(lastProjector, times(1)).requestResume();
+        } finally {
+            setPauseTimeoutForTest(originalTimeout);
+        }
+    }
+
+    @Test
+    public void givenFirstDatasetsRequestsDoNotDrain_whenRestoreDatasets_thenRestSkipped() throws Exception {
+        // Given -- two managed datasets; a request on the first in restore order never finishes. Draining requests
+        // is not part of the pre-restore check, so this only shows when the restore proper starts.
+        Map<String, DatasetGraphSwitchable> datasets = managedDatasets(OTHER_NAME);
+        List<String> order = restoreOrder();
+        String first = order.get(0);
+        String second = order.get(1);
+        DatasetMaintenanceRegistry.RequestAdmission request =
+                DatasetMaintenanceRegistry.admitRequest(datasets.get(first), true);
+        assertTrue(request.allowed());
+        Duration originalDrainTimeout = DatasetBackupService.REQUEST_DRAIN_TIMEOUT;
+        DatasetBackupService.REQUEST_DRAIN_TIMEOUT = Duration.ofMillis(200);
+        try {
+            // When
+            cut.restoreDatasets("1", resultNode);
+
+            // Then
+            assertFalse(resultNode.path(SUCCESS).asBoolean(true), GOT + resultNode);
+            assertTrue(resultNode.has(ROLLBACK_POINT_BACKUP_ID), "Both passed their checks, got: " + resultNode);
+            assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB));
+            assertTrue(resultNode.path(first).path(REASON).asText().contains("in-flight requests"),
+                       GOT + resultNode);
+            assertFalse(resultNode.has(second), "A skipped dataset is not reported, got: " + resultNode);
+        } finally {
+            DatasetBackupService.REQUEST_DRAIN_TIMEOUT = originalDrainTimeout;
+            request.close();
+        }
+    }
+
+    /**
+     * Adds datasets, each with a backup, alongside the default one
+     *
+     * @param names Dataset names, as the backup names them
+     */
+    private void addDatasets(String... names) throws Exception {
+        List<DataAccessPoint> daps = new ArrayList<>();
+        daps.add(mockRegistry.get(DAP_NAME));
+        for (String name : names) {
+            Path tdb = baseDir.resolve("1").resolve(name).resolve("tdb");
+            Files.createDirectories(tdb);
+            Files.createFile(tdb.resolve(name + BACKUP_FILE_SUFFIX));
+            daps.add(new DataAccessPoint("/" + name,
+                                         DataService.newBuilder().dataset(DatasetGraphFactory.createTxnMem()).build()));
+        }
+        when(mockRegistry.accessPoints()).thenReturn(daps);
+    }
+
+    /**
+     * Replaces the default dataset with datasets the maintenance registry manages: the default one and the given ones,
+     * each with a backup
+     *
+     * @param names Dataset names to add, as the backup names them
+     * @return Each dataset, by name
+     */
+    private Map<String, DatasetGraphSwitchable> managedDatasets(String... names) throws Exception {
+        List<String> all = new ArrayList<>(List.of(DATASET_NAME));
+        all.addAll(List.of(names));
+        Map<String, DatasetGraphSwitchable> datasets = new java.util.HashMap<>();
+        List<DataAccessPoint> daps = new ArrayList<>();
+        for (String name : all) {
+            Path tdb = baseDir.resolve("1").resolve(name).resolve("tdb");
+            if (!Files.exists(tdb.resolve(name + BACKUP_FILE_SUFFIX))) {
+                Files.createDirectories(tdb);
+                Files.createFile(tdb.resolve(name + BACKUP_FILE_SUFFIX));
+            }
+            Path container = Files.createDirectories(baseDir.resolve("dsg-" + name));
+            Files.createDirectories(container.resolve("Data-0001"));
+            DatasetGraphSwitchable switchable =
+                    new DatasetGraphSwitchable(container, null, DatasetGraphFactory.createTxnMem());
+            DataAccessPoint dap = new DataAccessPoint("/" + name, DataService.newBuilder().dataset(switchable).build());
+            when(mockRegistry.get("/" + name)).thenReturn(dap);
+            daps.add(dap);
+            datasets.put(name, switchable);
+        }
+        when(mockRegistry.accessPoints()).thenReturn(daps);
+        return datasets;
+    }
+
+    /**
+     * The order the restore goes through the datasets in the backup being restored, i.e. its directory order
+     */
+    private List<String> restoreOrder() {
+        return BackupUtils.getSubdirectoryNames(baseDir.resolve("1").toString());
+    }
+
+    private static FusekiProjector projectorAtPausePoint(boolean atPausePoint) {
+        FusekiProjector projector = mock(FusekiProjector.class);
+        when(projector.isAtPausePoint()).thenReturn(atPausePoint);
+        return projector;
     }
 
     @Test
@@ -718,7 +962,7 @@ public class TestRestoreWithKafkaPause {
     @Test
     public void givenTwoDatasetsWithDisjointProjectors_whenRestoreDatasets_thenProbedInParallel() throws Exception {
         // Given -- two datasets, each projector's probe pause waits for the other's: only possible in parallel
-        String otherDapName = addSecondDataset("other-ds");
+        String otherDapName = addSecondDataset(OTHER_NAME);
         CyclicBarrier bothProbing = new CyclicBarrier(2);
         List<String> met = Collections.synchronizedList(new ArrayList<>());
         registerDrivers(DAP_NAME, mockDriverFor(barrierProjector(bothProbing, 1, Duration.ofSeconds(10), met)));
