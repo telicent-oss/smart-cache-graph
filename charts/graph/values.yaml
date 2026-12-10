@@ -344,8 +344,8 @@ hosts:
   traefikProxy: "traefik-proxy:8080"
   # @key hosts.search Search application default host value, as defined by 'service/serviceAccount:port'
   search: "search:8080"
-  # @key hosts.catalogue Catalogue API host value, as defined by 'service/serviceAccount:port'
-  catalogue: "catalogue-api:8080"
+  # @key hosts.catalog Catalog API host value, as defined by 'service/serviceAccount:port'
+  catalog: "catalog-api:8080"
 
 #
 # @section Host(s) Preview Parameters - Contains host information for applications deployed via *telicent-preview* chart

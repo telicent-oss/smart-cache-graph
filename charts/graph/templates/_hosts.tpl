@@ -32,12 +32,12 @@ application relies on. For a full explanation please view '_hosts.tlp' file in t
 {{- printf "%s" (include "common.discoverServiceAccount" (list . .Values.hosts.search )) -}}
 {{- end -}}
 
-{{/* catalogue-api | returns host ('service:port') and serviceAccount */}}
-{{- define "graph.hostCatalogue" -}}
-{{- printf "%s" (include "common.discoverHost" (list . .Values.hosts.catalogue )) -}}
+{{/* catalog-api | returns host ('service:port') and serviceAccount */}}
+{{- define "graph.hostCatalog" -}}
+{{- printf "%s" (include "common.discoverHost" (list . .Values.hosts.catalog )) -}}
 {{- end -}}
-{{- define "graph.serviceAccountCatalogue" -}}
-{{- printf "%s" (include "common.discoverServiceAccount" (list . .Values.hosts.catalogue )) -}}
+{{- define "graph.serviceAccountCatalog" -}}
+{{- printf "%s" (include "common.discoverServiceAccount" (list . .Values.hosts.catalog )) -}}
 {{- end -}}
 
 {{/* paperback-writer | preview - returns host ('service:port') and serviceAccount */}}

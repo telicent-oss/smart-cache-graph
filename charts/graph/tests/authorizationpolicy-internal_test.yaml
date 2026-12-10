@@ -3,7 +3,7 @@ templates:
   - templates/istio/authorizationpolicy-internal.yaml
 
 tests:
-  - it: restricts catalogue labels queries to the SI Catalogue API service account
+  - it: restricts catalog labels queries to the SI Catalog API service account
     set:
       global.enterprise: true
       hosts.enableAutoCorrect: false
@@ -16,7 +16,7 @@ tests:
             from:
               - source:
                   principals:
-                    - cluster.local/ns/tc-core/sa/catalogue-api
+                    - cluster.local/ns/tc-core/sa/catalog-api
             to:
               - operation:
                   paths:
@@ -61,10 +61,10 @@ tests:
           path: spec.rules
           count: 5
 
-  - it: resolves a configured Catalogue API service account with release autocorrection
+  - it: resolves a configured Catalog API service account with release autocorrection
     set:
       global.enterprise: true
-      hosts.catalogue: catalogue-reader:8000
+      hosts.catalog: catalog-reader:8000
     release:
       namespace: another-namespace
       name: my-release
@@ -72,7 +72,7 @@ tests:
       - equal:
           path: spec.rules[2].from[0].source.principals
           value:
-            - cluster.local/ns/another-namespace/sa/my-release-catalogue-reader
+            - cluster.local/ns/another-namespace/sa/my-release-catalog-reader
 
   - it: omits internal access outside enterprise mode
     asserts:
