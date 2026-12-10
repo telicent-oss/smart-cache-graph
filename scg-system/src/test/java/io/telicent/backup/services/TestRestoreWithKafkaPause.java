@@ -80,6 +80,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
 import static io.telicent.backup.utils.JsonFileUtils.OBJECT_MAPPER;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -611,6 +612,26 @@ public class TestRestoreWithKafkaPause {
         } finally {
             DatasetBackupService.REQUEST_DRAIN_TIMEOUT = originalDrainTimeout;
             request.close();
+        }
+    }
+
+    @Test
+    public void givenBackupIdOutsideTheBackupsDirectory_whenRestoreDatasets_thenRefusedBeforeTouchingAnything() {
+        // Given -- ids (and a dataset part) that would reach outside the backups directory, or aren't a backup id
+        for (String restoreId : List.of("../etc", "..", "1/../../etc", "a\\b", "1 2", "1/..")) {
+            ObjectNode result = OBJECT_MAPPER.createObjectNode();
+            DatasetBackupService_Test.clear();
+
+            // When
+            assertDoesNotThrow(() -> cut.restoreDatasets(restoreId, result));
+
+            // Then
+            assertTrue(result.path(REASON).asText().startsWith("Invalid backup id"), restoreId + GOT + result);
+            assertFalse(result.path(SUCCESS).asBoolean(true), restoreId + GOT + result);
+            assertFalse(result.has("restorePath"), restoreId + GOT + result);
+            assertFalse(result.has(ROLLBACK_POINT_BACKUP_ID), restoreId + GOT + result);
+            assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.BACKUP_TDB), restoreId);
+            assertEquals(0, DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB), restoreId);
         }
     }
 

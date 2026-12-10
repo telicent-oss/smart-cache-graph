@@ -552,7 +552,17 @@ public class DatasetBackupService {
             int highestDirNumber = getHighestDirectoryNumber(getBackUpDir());
             restoreId = String.valueOf(highestDirNumber);
         }
-        String restorePath = getBackUpDir() + "/" + restoreId;
+
+        final Path backupRoot = Path.of(getBackUpDir()).toAbsolutePath().normalize();
+        final Path restorePathResolved = backupRoot.resolve(restoreId).normalize();
+        if (!isValidBackupId(restoreId) || !restorePathResolved.startsWith(backupRoot)
+                || (!specificDatasetIfAny.isEmpty() && !isSafePathComponent(specificDatasetIfAny))) {
+            response.put(REASON, "Invalid backup id, no rollback point was taken");
+            response.put(SUCCESS, false);
+            response.put(BACKUP_SUCCESS, false);
+            return;
+        }
+        String restorePath = restorePathResolved.toString();
         response.put("restorePath", restorePath);
 
         // Cheap checks on the backup being restored from come first: if it is missing, or cannot be decrypted,
