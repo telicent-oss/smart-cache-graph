@@ -7,16 +7,13 @@ protocol](https://www.w3.org/TR/sparql-protocol/) and [SPARQL Graph Store
 Protocol](https://www.w3.org/TR/sparql-graph-store-protocol/) to RDF data with [ABAC data
 security](https://github.com/Telicent-oss/rdf-abac/blob/main/docs/abac.md).
 
-It is a container that consists of:
+SC Graph uses Smart Caches Core's embedded JAX-RS server, the same server foundation as SC Search. Apache Jena
+continues to provide RDF parsing, ARQ query execution and TDB2 storage. The application includes Kafka RDF ingestion,
+JWT authentication, Telicent authorization policies, RDF ABAC security, GraphQL, backup/restore and compaction.
 
-- [Apache Jena Fuseki](https://jena.apache.org/documentation/fuseki2/fuseki-main.html) server
-- [Fuseki-Kafka bridge](https://github.com/telicent-oss/jena-fuseki-kafka)
-    - Please refer to the `README.md` in that repository if you require additional Kafka configuration e.g. for
-      Kafka Authentication.
-- JSON Web Token (JWT) based [authentication](#jwks_url)
-- Telicent RDF ABAC data security
-- Telicent [Authorization policies](#authorization-policies)
-- Telicent [GraphQL](https://github.com/telicent-oss/graphql-jena) extensions
+The production server no longer starts or packages Apache Fuseki. Existing Turtle/YAML configuration vocabulary and
+`/fuseki` volume paths are retained for deployment compatibility. See the [server migration notes](docs/fuseki-server-migration.md)
+for companion repository branches, local build order and the API compatibility checks.
 
 ## Example configuration
 
@@ -340,17 +337,12 @@ Which should return the following:
 }
 ```
 
-### `JETTY_OUTPUT_BUFFER_SIZE`
+### `JETTY_OUTPUT_BUFFER_SIZE` (removed)
 
-Optional. The size, in bytes, of the Jetty buffer each HTTP response is written into before it is sent. When unset,
-Fuseki's default of 5 MiB is used. Jetty only pools buffers of up to 64 KiB, so with the default every response
-allocates a new 5 MiB direct buffer that is only freed by garbage collection. Once `-XX:MaxDirectMemorySize` is reached
-the JVM forces a stop-the-world `System.gc()`, which under query load can leave Graph paused for a large share of the
-time. See [Direct memory and the Jetty output buffer](docs/memory-improvements-june-2026.md#direct-memory-and-the-jetty-output-buffer).
-
-`65536` (64 KiB) is recommended and is the Helm chart default (`java.jettyOutputBufferSize`). Any larger value is not
-pooled. Responses larger than the buffer start streaming once it fills, so an error after that point can no longer
-change the HTTP status code.
+No longer used: Graph no longer runs on Jetty. The Helm chart no longer sets it, and an existing
+`java.jettyOutputBufferSize` override is accepted but ignored. The native server writes responses through heap buffers,
+so `-XX:MaxDirectMemorySize=100m` no longer needs pairing with a buffer size; see
+[Direct memory and the Jetty output buffer](docs/memory-improvements-june-2026.md#direct-memory-and-the-jetty-output-buffer).
 
 ### `COMPACTION_RO`
 

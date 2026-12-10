@@ -1,21 +1,37 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
 import io.telicent.jena.abac.AttributeValueSet;
 import io.telicent.jena.abac.core.AttributesStoreLocal;
 import io.telicent.jena.abac.core.DatasetGraphABAC;
-import io.telicent.jena.abac.fuseki.ABAC_SPARQL_QueryDataset;
+import io.telicent.core.runtime.GraphProtocolServlet;
 import io.telicent.jena.abac.labels.Label;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.DataService;
-import org.apache.jena.fuseki.servlets.HttpAction;
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphService;
+import io.telicent.core.runtime.GraphRequest;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.graph.Triple;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
-import org.eclipse.jetty.ee11.servlet.ServletContextHandler;
+
 import org.openjdk.jmh.annotations.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,21 +57,20 @@ public class SCGBenchmark {
 
     private final Random random = new Random();
     private Triple[] randomisedTriples;
-    private static DataService dataService;
+    private static GraphService dataService;
     private static DatasetGraphABAC datasetGraph;
-    private static ABAC_SPARQL_QueryDataset abacSparqlQueryDataset;
-    private static HttpAction httpAction;
+    private static GraphProtocolServlet abacSparqlQueryDataset;
+    private static GraphRequest httpAction;
 
-    private static final HttpServletRequest MOCK_REQUEST = mock(HttpServletRequest.class);
+    private static final HttpServletRequest MOCK_REQUEST = mock(io.telicent.servlet.auth.jwt.servlet5.AuthenticatedHttpServletRequest.class);
     private static final HttpServletResponse MOCK_RESPONSE = mock(HttpServletResponse.class);
-    private static final ServletContextHandler SERVLET_CONTEXT_HANDLER = new ServletContextHandler();
-    private static final ServletContext SERVLET_CONTEXT = SERVLET_CONTEXT_HANDLER.getServletContext();
+    private static final ServletContext SERVLET_CONTEXT = mock(ServletContext.class);
 
     @Setup(Level.Trial)
     public void setup() {
         randomiseTriples();
         createDataService();
-        abacSparqlQueryDataset = new ABAC_SPARQL_QueryDataset(httpAction -> "user");
+        abacSparqlQueryDataset = new GraphProtocolServlet(new GraphDatasetHandle("TestCase",dataService));
         populateGraph(arraySize);
         configureMockRequest();
         httpAction = createHttpAction();
@@ -68,8 +83,8 @@ public class SCGBenchmark {
     }
 
     @Benchmark
-    public void test_executeQuery() {
-        abacSparqlQueryDataset.execute(httpAction);
+    public void test_executeQuery() throws Exception {
+        abacSparqlQueryDataset.service((jakarta.servlet.ServletRequest)MOCK_REQUEST,(jakarta.servlet.ServletResponse)MOCK_RESPONSE);
     }
 
     private void randomiseTriples() {
@@ -95,8 +110,7 @@ public class SCGBenchmark {
         AttributesStoreLocal store = new AttributesStoreLocal();
         store.put("user", AttributeValueSet.of("userAttribute"));
         datasetGraph = new DatasetGraphABAC(DatasetGraphFactory.createTxnMem(), "userAttribute", createLabelsStoreMem(), Label.fromText("test"), store);
-        dataService = DataService.newBuilder(datasetGraph).build();
-        dataService.goActive();
+        dataService = GraphService.newBuilder(datasetGraph).addEndpoint(io.telicent.core.runtime.GraphOperation.Query).build();
     }
 
     private void populateGraph(int amount) {
@@ -109,6 +123,9 @@ public class SCGBenchmark {
         when(MOCK_REQUEST.getMethod()).thenReturn("GET");
         String sparql = "SELECT * WHERE { ?s ?p ?o . }";
         when(MOCK_REQUEST.getParameter("query")).thenReturn(sparql);
+        when(MOCK_REQUEST.getParameterValues("query")).thenReturn(new String[]{sparql});
+        when(MOCK_REQUEST.getRemoteUser()).thenReturn("user");
+        when(MOCK_REQUEST.getRequestURI()).thenReturn("/TestCase");
         when(MOCK_REQUEST.getServletContext()).thenReturn(SERVLET_CONTEXT);
         when(MOCK_REQUEST.getHeaders("Accept")).thenReturn(Collections.enumeration(List.of("application/json")));
         try {
@@ -119,13 +136,13 @@ public class SCGBenchmark {
         }
     }
 
-    private HttpAction createHttpAction() {
-        return new HttpAction(1L, LOG, org.apache.jena.fuseki.system.ActionCategory.ACTION, MOCK_REQUEST, MOCK_RESPONSE);
+    private GraphRequest createHttpAction() {
+        return new GraphRequest(1L, LOG,  MOCK_REQUEST, MOCK_RESPONSE);
     }
 
     private void configureHttpActionWithDataService() {
-        DataAccessPoint dap = new DataAccessPoint("TestCase", dataService);
-        httpAction.setRequest(dap, dataService);
+        GraphDatasetHandle dap = new GraphDatasetHandle("TestCase", dataService);
+        httpAction.dataset(dap);
     }
 
     private void closeResources() {
@@ -133,7 +150,7 @@ public class SCGBenchmark {
             datasetGraph.close();
         }
         if (dataService != null) {
-            dataService.shutdown();
+            // Dataset lifecycle is owned by closeResources().
         }
     }
 }

@@ -34,7 +34,7 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
- * An event sink that handles incoming events from Fuseki Kafka connector applying them, and their security labels, to a
+ * An event sink that handles incoming events from SC Graph Kafka connector applying them, and their security labels, to a
  * {@link DatasetGraphLabelled} instance
  */
 @SuppressWarnings("java:S3776")

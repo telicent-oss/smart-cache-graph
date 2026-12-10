@@ -34,9 +34,9 @@ import io.telicent.smart.cache.storage.RestoreStatus;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.DataAccessPointRegistry;
-import org.apache.jena.fuseki.server.DataService;
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphDatasetRegistry;
+import io.telicent.core.runtime.GraphService;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.apache.jena.tdb2.store.DatasetGraphSwitchable;
@@ -70,7 +70,7 @@ import static org.mockito.Mockito.*;
 
 public class TestDatasetBackupService {
 
-    public final DataAccessPointRegistry mockRegistry = mock(DataAccessPointRegistry.class);
+    public final GraphDatasetRegistry mockRegistry = mock(GraphDatasetRegistry.class);
     private final DatasetBackupService cut = new DatasetBackupService_Test(mockRegistry);
     private final ObjectNode RESULT_NODE = OBJECT_MAPPER.createObjectNode();
     private Path baseDir;
@@ -211,8 +211,8 @@ public class TestDatasetBackupService {
     @DisplayName("List datasets returns sanitised dataset names")
     public void test_listDatasets_contents() {
         // given
-        DataAccessPoint first = new DataAccessPoint("/ds-one", DataService.newBuilder().dataset(DatasetGraphFactory.createTxnMem()).build());
-        DataAccessPoint second = new DataAccessPoint("ds-two/", DataService.newBuilder().dataset(DatasetGraphFactory.createTxnMem()).build());
+        GraphDatasetHandle first = new GraphDatasetHandle("/ds-one", GraphService.newBuilder().dataset(DatasetGraphFactory.createTxnMem()).build());
+        GraphDatasetHandle second = new GraphDatasetHandle("ds-two/", GraphService.newBuilder().dataset(DatasetGraphFactory.createTxnMem()).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(first, second));
 
         // when
@@ -236,7 +236,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint(datasetName, DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle(datasetName, GraphService.newBuilder().dataset(dsgABAC).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
 
         ObjectNode backupResult = OBJECT_MAPPER.createObjectNode();
@@ -291,7 +291,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
         ObjectNode backupResponse = OBJECT_MAPPER.createObjectNode();
         cut.backupDataset(datasetName, backupResponse);
@@ -316,7 +316,7 @@ public class TestDatasetBackupService {
     public void test_backup_missing_DatasetName() {
         // given
         String datasetName = "datasetName";
-        DataAccessPoint dap = new DataAccessPoint("different-name", DataService.newBuilder().build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("different-name", GraphService.newBuilder().build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
 
         // when
@@ -360,7 +360,7 @@ public class TestDatasetBackupService {
         // given
         String datasetName = "dataset-name";
         DatasetGraphSwitchable managedDataset = createPersistentSwitchableDataset();
-        DataAccessPoint dap = new DataAccessPoint(datasetName, DataService.newBuilder().dataset(managedDataset).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle(datasetName, GraphService.newBuilder().dataset(managedDataset).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
         Optional<DatasetMaintenanceRegistry.MaintenanceHandle> maintenance =
                 DatasetMaintenanceRegistry.begin(managedDataset, datasetName,
@@ -399,8 +399,8 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
-        DataAccessPoint dap2 = new DataAccessPoint("dataset-ignore", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap2 = new GraphDatasetHandle("dataset-ignore", GraphService.newBuilder().dataset(dsgABAC).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap, dap2));
 
         // when
@@ -455,8 +455,8 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
-        DataAccessPoint dap2 = new DataAccessPoint("dataset-ignore", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap2 = new GraphDatasetHandle("dataset-ignore", GraphService.newBuilder().dataset(dsgABAC).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap, dap2));
 
         // when
@@ -501,8 +501,8 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
-        DataAccessPoint dap2 = new DataAccessPoint("dataset-include", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap2 = new GraphDatasetHandle("dataset-include", GraphService.newBuilder().dataset(dsgABAC).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap, dap2));
 
         // when
@@ -556,7 +556,7 @@ public class TestDatasetBackupService {
     public void test_backup_happyPath_tdb_only() {
         // given
         String datasetName = "dataset-name";
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
 
         // when
@@ -600,7 +600,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
 
         // when
@@ -639,7 +639,7 @@ public class TestDatasetBackupService {
     public void test_backup_happyPath_tdb_exception() {
         // given
         String datasetName = "dataset-name";
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
 
         DatasetBackupService_Test.setupExceptionForMethod(BACKUP_TDB, "Test Jena Failure");
@@ -685,7 +685,7 @@ public class TestDatasetBackupService {
                 mock(LabelsStore.class),
                 null,
                 null);
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
 
         DatasetBackupService_Test.setupExceptionForMethod(BACKUP_TDB, "Test Jena Failure");
@@ -726,7 +726,7 @@ public class TestDatasetBackupService {
     public void test_restoreTDB_wrongDir() {
         // given
         String missingPath = "/does_not_exist";
-        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
+        GraphDatasetHandle mockDataAccessPoint = mock(GraphDatasetHandle.class);
         when(mockDataAccessPoint.getName()).thenReturn("test");
 
         // when
@@ -749,8 +749,8 @@ public class TestDatasetBackupService {
         when(capability.backup(any(BackupConfig.class))).thenReturn(BackupStatus.builder().success(true).build());
         LabelsMaintenanceTestSupport.withLabelsStore(mockPlugin, null, capability);
         final var datasetBackupService = new DatasetBackupService(null, mockPlugin);
-        final var mockDataAccessPoint = mock(DataAccessPoint.class);
-        final var mockDataService = mock(DataService.class);
+        final var mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        final var mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
         when(mockDataService.getDataset()).thenReturn(DatasetGraphFactory.createTxnMem());
         // when
@@ -769,8 +769,8 @@ public class TestDatasetBackupService {
         when(capability.restore(any(RestoreConfig.class))).thenReturn(RestoreStatus.builder().success(true).build());
         LabelsMaintenanceTestSupport.withLabelsStore(mockPlugin, null, capability);
         final var datasetBackupService = new DatasetBackupService(null, mockPlugin);
-        final var mockDataAccessPoint = mock(DataAccessPoint.class);
-        final var mockDataService = mock(DataService.class);
+        final var mockDataAccessPoint = mock(GraphDatasetHandle.class);
+        final var mockDataService = mock(GraphService.class);
         when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
         when(mockDataService.getDataset()).thenReturn(DatasetGraphFactory.createTxnMem());
         // when
@@ -900,7 +900,7 @@ public class TestDatasetBackupService {
                 mockRocksDbLabelStore,
                 null,
                 null);
-        DataAccessPoint dap = new DataAccessPoint(datasetName, DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle(datasetName, GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get(datasetName)).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -978,7 +978,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
 
@@ -1079,8 +1079,8 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
-        DataAccessPoint dap2 = new DataAccessPoint("second-dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap2 = new GraphDatasetHandle("second-dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap, dap2));
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
@@ -1168,7 +1168,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -1232,7 +1232,7 @@ public class TestDatasetBackupService {
         assertTrue(tdbFile.createNewFile());
         tdbFile.deleteOnExit();
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(DatasetGraphFactory.createTxnMem()).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(DatasetGraphFactory.createTxnMem()).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -1299,7 +1299,7 @@ public class TestDatasetBackupService {
         assertTrue(tdbFile.createNewFile());
         tdbFile.deleteOnExit();
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(DatasetGraphFactory.createTxnMem()).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(DatasetGraphFactory.createTxnMem()).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -1378,7 +1378,7 @@ public class TestDatasetBackupService {
         assertTrue(tdbFile.createNewFile());
         tdbFile.deleteOnExit();
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(DatasetGraphFactory.createTxnMem()).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(DatasetGraphFactory.createTxnMem()).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -1452,7 +1452,7 @@ public class TestDatasetBackupService {
         LabelsStore mockRocksDbLabelStore = mock(LabelsStore.class);
         when(mockRocksDbLabelStore.getTransactional()).thenReturn(DatasetGraphFactory.createTxnMem());
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -1490,7 +1490,7 @@ public class TestDatasetBackupService {
     }
 
     @Test
-    @DisplayName("Restore datasets when DataAccessPoint is invalid")
+    @DisplayName("Restore datasets when GraphDatasetHandle is invalid")
     public void test_restoreDatasets_invalidDataAccessPoint() throws Exception {
         // given
         String restoreID = "1";
@@ -1515,7 +1515,7 @@ public class TestDatasetBackupService {
         assertTrue(labelsDir.mkdir());
         labelsDir.deleteOnExit();
 
-        DataAccessPoint mockDAP = mock(DataAccessPoint.class);
+        GraphDatasetHandle mockDAP = mock(GraphDatasetHandle.class);
 
         when(mockRegistry.get("dataset-name")).thenReturn(mockDAP);
         when(mockRegistry.accessPoints()).thenReturn(List.of(mockDAP));
@@ -1545,7 +1545,7 @@ public class TestDatasetBackupService {
     }
 
     @Test
-    @DisplayName("Restore datasets when DataAccessPoint has no direct match")
+    @DisplayName("Restore datasets when GraphDatasetHandle has no direct match")
     public void test_restoreDatasets_noDataAccessPointMatch() throws Exception {
         // given
         String restoreID = "1";
@@ -1570,7 +1570,7 @@ public class TestDatasetBackupService {
         assertTrue(labelsDir.mkdir());
         labelsDir.deleteOnExit();
 
-        DataAccessPoint mockDAP = mock(DataAccessPoint.class);
+        GraphDatasetHandle mockDAP = mock(GraphDatasetHandle.class);
         when(mockDAP.getName()).thenReturn("nothingThatMatches");
 
         when(mockRegistry.get("dataset-name")).thenReturn(null);
@@ -1624,7 +1624,7 @@ public class TestDatasetBackupService {
         tdbFile.deleteOnExit();
 
         DatasetGraphSwitchable managedDataset = createPersistentSwitchableDataset();
-        DataAccessPoint dap = new DataAccessPoint(datasetName, DataService.newBuilder().dataset(managedDataset).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle(datasetName, GraphService.newBuilder().dataset(managedDataset).build());
         when(mockRegistry.get(datasetName)).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
         Optional<DatasetMaintenanceRegistry.MaintenanceHandle> maintenance =
@@ -1684,7 +1684,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -1757,7 +1757,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -1838,7 +1838,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -1917,7 +1917,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -1985,7 +1985,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -2053,7 +2053,7 @@ public class TestDatasetBackupService {
                 mockRocksDbLabelStore,
                 null,
                 null);
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -2134,7 +2134,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -2201,7 +2201,7 @@ public class TestDatasetBackupService {
      * An ABAC dataset access point backed by its own DatasetGraph, so that each one is treated as a
      * distinct dataset by the maintenance registry.
      */
-    private DataAccessPoint abacDataAccessPoint(String datasetName) {
+    private GraphDatasetHandle abacDataAccessPoint(String datasetName) {
         LabelsStore mockRocksDbLabelStore = mock(LabelsStore.class);
         when(mockRocksDbLabelStore.getTransactional()).thenReturn(DatasetGraphFactory.createTxnMem());
         DatasetGraphABAC dsgABAC = ABAC.authzDataset(DatasetGraphFactory.createTxnMem(),
@@ -2209,7 +2209,7 @@ public class TestDatasetBackupService {
                 mockRocksDbLabelStore,
                 null,
                 null);
-        return new DataAccessPoint(datasetName, DataService.newBuilder().dataset(dsgABAC).build());
+        return new GraphDatasetHandle(datasetName, GraphService.newBuilder().dataset(dsgABAC).build());
     }
 
     @Test
@@ -2226,8 +2226,8 @@ public class TestDatasetBackupService {
         createDatasetBackupFiles(backupDir, datasetName);
         createDatasetBackupFiles(backupDir, otherDatasetName);
 
-        DataAccessPoint dap = abacDataAccessPoint(datasetName);
-        DataAccessPoint otherDap = abacDataAccessPoint(otherDatasetName);
+        GraphDatasetHandle dap = abacDataAccessPoint(datasetName);
+        GraphDatasetHandle otherDap = abacDataAccessPoint(otherDatasetName);
         when(mockRegistry.get(datasetName)).thenReturn(dap);
         when(mockRegistry.get(otherDatasetName)).thenReturn(otherDap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap, otherDap));
@@ -2302,7 +2302,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get("DATASET-NAME")).thenReturn(null);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -2378,7 +2378,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -2434,7 +2434,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
 
@@ -2488,7 +2488,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
 
         when(mockRegistry.get("dataset-name")).thenReturn(dap);
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -2880,7 +2880,7 @@ public class TestDatasetBackupService {
         // given
         DatasetGraph dsgNonABAC = DatasetGraphFactory.createTxnMem();
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgNonABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgNonABAC).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
 
         // when
@@ -2902,7 +2902,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
 
         // when
@@ -2923,7 +2923,7 @@ public class TestDatasetBackupService {
                 null,
                 null);
 
-        DataAccessPoint dap = new DataAccessPoint("dataset-name", DataService.newBuilder().dataset(dsgABAC).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle("dataset-name", GraphService.newBuilder().dataset(dsgABAC).build());
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
 
         // when
@@ -3005,7 +3005,7 @@ public class TestDatasetBackupService {
     private static final List<String> ORDERED_MODULES =
             List.of("zeta", "kafka", "tdb", "alpha", "labels", "mu", "beta", "omega", "delta", "gamma", "epsilon");
 
-    private TriConsumer<DataAccessPoint, String, ObjectNode> recordingConsumer(String key, List<String> calls) {
+    private TriConsumer<GraphDatasetHandle, String, ObjectNode> recordingConsumer(String key, List<String> calls) {
         return (dap, path, node) -> {
             calls.add(key);
             node.put("success", true);
@@ -3091,8 +3091,8 @@ public class TestDatasetBackupService {
         } else {
             registerOrderedModules(new java.util.ArrayList<>(), calls);
         }
-        final TriConsumer<DataAccessPoint, String, ObjectNode> recordFirst = recordingConsumer(first, calls);
-        final TriConsumer<DataAccessPoint, String, ObjectNode> changeRegistry = (dap, path, node) -> {
+        final TriConsumer<GraphDatasetHandle, String, ObjectNode> recordFirst = recordingConsumer(first, calls);
+        final TriConsumer<GraphDatasetHandle, String, ObjectNode> changeRegistry = (dap, path, node) -> {
             recordFirst.accept(dap, path, node);
             registerMethods("late", recordingConsumer("late", calls), recordingConsumer("late", calls));
             deRegisterMethods("omega");
@@ -3160,11 +3160,11 @@ public class TestDatasetBackupService {
         return list;
     }
 
-    public void doNothing(DataAccessPoint dataAccessPoint, String path, ObjectNode resultNode) {
+    public void doNothing(GraphDatasetHandle dataAccessPoint, String path, ObjectNode resultNode) {
         resultNode.put("success", true);
     }
 
-    public void throwException(DataAccessPoint dataAccessPoint, String path, ObjectNode resultNode) {
+    public void throwException(GraphDatasetHandle dataAccessPoint, String path, ObjectNode resultNode) {
         throw new RuntimeException("TEST");
     }
 

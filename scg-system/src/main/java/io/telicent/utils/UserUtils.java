@@ -1,7 +1,23 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.utils;
 
-import org.apache.jena.fuseki.servlets.HttpAction;
-import org.apache.jena.fuseki.servlets.ServletOps;
+import io.telicent.core.runtime.GraphRequest;
+import io.telicent.core.runtime.HttpErrors;
 import org.apache.jena.riot.web.HttpNames;
 
 import java.util.function.Function;
@@ -21,9 +37,9 @@ public class UserUtils {
     private static final Pattern authHeaderPattern = Pattern.compile("\\s*Bearer\\s+user:(\\S*)\s*");
 
     /**
-     * Given a Http servlet request (in HttpAction), find the user.
+     * Given a Http servlet request (in GraphRequest), find the user.
      */
-    public static Function<HttpAction, String> userForRequest() {
+    public static Function<GraphRequest, String> userForRequest() {
         return action ->{
             // Authorization:
             String auser = userFromHTTP(action);
@@ -33,7 +49,7 @@ public class UserUtils {
         };
     }
 
-    private static String userFromHTTP(HttpAction action) {
+    private static String userFromHTTP(GraphRequest action) {
         // HTTP authentication
         String hUser = action.getRequest().getRemoteUser();
         if ( hUser != null )
@@ -50,7 +66,7 @@ public class UserUtils {
         // This will be replaced by JWT authentication and moved to a separate filter for request processing
         Matcher m = authHeaderPattern.matcher(authHeader);
         if ( ! m.matches() )
-            ServletOps.errorBadRequest("Bad Authorization header");
+            HttpErrors.errorBadRequest("Bad Authorization header");
         return m.group(1);
     }
 

@@ -23,11 +23,11 @@ import io.telicent.jena.abac.core.DatasetGraphABAC;
 import io.telicent.jena.abac.labels.Labels;
 import io.telicent.smart.cache.configuration.Configurator;
 import io.telicent.smart.cache.configuration.sources.PropertiesSource;
-import org.apache.jena.fuseki.main.FusekiServer;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.DataAccessPointRegistry;
-import org.apache.jena.fuseki.server.DataService;
-import org.apache.jena.fuseki.server.Operation;
+import io.telicent.core.runtime.GraphServer;
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphDatasetRegistry;
+import io.telicent.core.runtime.GraphService;
+import io.telicent.core.runtime.GraphOperation;
 import org.apache.jena.kafka.KConnectorDesc;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.apache.jena.sparql.core.DatasetGraphWrapper;
@@ -63,8 +63,8 @@ public class TestFModDistributionLifecycle {
     void abacDatasets_returnsOnlyAbacDatasets() {
         // given
         DatasetGraphABAC abac = newAbacDataset();
-        DataService abacService = DataService.newBuilder(abac).addEndpoint(Operation.Query).build();
-        FusekiServer server = FusekiServer.create()
+        GraphService abacService = GraphService.newBuilder(abac).addEndpoint(GraphOperation.Query).build();
+        GraphServer server = GraphServer.create()
                                           .port(0)
                                           .add("/abac", abacService)
                                           .add("/plain", DatasetGraphFactory.createTxnMem())
@@ -72,7 +72,7 @@ public class TestFModDistributionLifecycle {
         server.start();
         try {
             // when
-            Collection<DatasetGraphWrapper> datasets = FMod_DistributionLifecycle.wrappedDatasets(server);
+            Collection<DatasetGraphWrapper> datasets = DistributionLifecycleService.wrappedDatasets(server);
 
             // then
             assertEquals(1, datasets.size(), "Only the ABAC dataset should be returned");
@@ -87,13 +87,13 @@ public class TestFModDistributionLifecycle {
         // given
         Configurator.setSingleSource(new PropertiesSource(new Properties()));
         DatasetGraphABAC abac = mock(DatasetGraphABAC.class);
-        DataService abacService = mock(DataService.class);
-        DataAccessPoint dap = mock(DataAccessPoint.class);
-        DataAccessPointRegistry dapRegistry = mock(DataAccessPointRegistry.class);
+        GraphService abacService = mock(GraphService.class);
+        GraphDatasetHandle dap = mock(GraphDatasetHandle.class);
+        GraphDatasetRegistry dapRegistry = mock(GraphDatasetRegistry.class);
         when(abacService.getDataset()).thenReturn(abac);
         when(dap.getDataService()).thenReturn(abacService);
         when(dapRegistry.accessPoints()).thenReturn(List.of(dap));
-        FMod_DistributionLifecycle module = new FMod_DistributionLifecycle();
+        DistributionLifecycleService module = new DistributionLifecycleService();
 
         // when
         module.configured(null, dapRegistry, null);
@@ -106,7 +106,7 @@ public class TestFModDistributionLifecycle {
     void configured_lifecycleFilteringDisabled_recordsNoFilteredDataAccessPoints() {
         // given
         Configurator.setSingleSource(new PropertiesSource(new Properties()));
-        FMod_DistributionLifecycle module = new FMod_DistributionLifecycle();
+        DistributionLifecycleService module = new DistributionLifecycleService();
 
         // when
         module.configured(null, null, null);
@@ -125,7 +125,7 @@ public class TestFModDistributionLifecycle {
                                      }
                                      """, StandardCharsets.UTF_8);
         Properties properties = new Properties();
-        properties.setProperty(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, "true");
+        properties.setProperty(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, "true");
         properties.setProperty(DISTRIBUTION_LIFECYCLE_STATE_FILE, stateFile.toString());
         Configurator.setSingleSource(new PropertiesSource(properties));
     }
@@ -136,11 +136,11 @@ public class TestFModDistributionLifecycle {
         enableLifecycleFiltering();
 
         DatasetGraphABAC abac = newAbacDataset();
-        DataService abacService = DataService.newBuilder(abac).addEndpoint(Operation.Query).build();
-        DataAccessPoint dap = new DataAccessPoint("/knowledge", abacService);
-        DataAccessPointRegistry dapRegistry = mock(DataAccessPointRegistry.class);
+        GraphService abacService = GraphService.newBuilder(abac).addEndpoint(GraphOperation.Query).build();
+        GraphDatasetHandle dap = new GraphDatasetHandle("/knowledge", abacService);
+        GraphDatasetRegistry dapRegistry = mock(GraphDatasetRegistry.class);
         when(dapRegistry.accessPoints()).thenReturn(List.of(dap));
-        FMod_DistributionLifecycle module = new FMod_DistributionLifecycle();
+        DistributionLifecycleService module = new DistributionLifecycleService();
 
         // when
         module.configured(null, dapRegistry, null);
@@ -159,15 +159,15 @@ public class TestFModDistributionLifecycle {
         enableLifecycleFiltering();
 
         DatasetGraphABAC abac = newAbacDataset();
-        DataAccessPoint primary =
-                new DataAccessPoint("/knowledge", DataService.newBuilder(abac).addEndpoint(Operation.Query).build());
-        DataAccessPoint alias = new DataAccessPoint("/knowledge-alias",
-                                                    DataService.newBuilder(abac)
-                                                               .addEndpoint(Operation.Query)
+        GraphDatasetHandle primary =
+                new GraphDatasetHandle("/knowledge", GraphService.newBuilder(abac).addEndpoint(GraphOperation.Query).build());
+        GraphDatasetHandle alias = new GraphDatasetHandle("/knowledge-alias",
+                                                    GraphService.newBuilder(abac)
+                                                               .addEndpoint(GraphOperation.Query)
                                                                .build());
-        DataAccessPointRegistry dapRegistry = mock(DataAccessPointRegistry.class);
+        GraphDatasetRegistry dapRegistry = mock(GraphDatasetRegistry.class);
         when(dapRegistry.accessPoints()).thenReturn(List.of(primary, alias));
-        FMod_DistributionLifecycle module = new FMod_DistributionLifecycle();
+        DistributionLifecycleService module = new DistributionLifecycleService();
 
         // when
         module.configured(null, dapRegistry, null);
@@ -192,7 +192,7 @@ public class TestFModDistributionLifecycle {
                 new KConnectorDesc(List.of("data-topic"), "localhost:9092", "/ds", null, true, false, null, props);
 
         // when
-        Properties connection = FMod_DistributionLifecycle.connectionProperties(connector);
+        Properties connection = DistributionLifecycleService.connectionProperties(connector);
 
         // then
         assertEquals(3, connection.size(), "Only the security/TLS properties should be retained");
@@ -208,9 +208,9 @@ public class TestFModDistributionLifecycle {
     void disabledByDefault_registersNoTracker() {
         // given
         Configurator.setSingleSource(new PropertiesSource(new Properties()));
-        FusekiServer server = FusekiServer.create().port(0).add("/ds", DatasetGraphFactory.createTxnMem()).build();
+        GraphServer server = GraphServer.create().port(0).add("/ds", DatasetGraphFactory.createTxnMem()).build();
         server.start();
-        FMod_DistributionLifecycle module = new FMod_DistributionLifecycle();
+        DistributionLifecycleService module = new DistributionLifecycleService();
         try {
             // when
             module.serverBeforeStarting(server);
@@ -229,9 +229,9 @@ public class TestFModDistributionLifecycle {
         Properties properties = new Properties();
         properties.setProperty(DISTRIBUTION_LIFECYCLE_ENABLED, "true");
         Configurator.setSingleSource(new PropertiesSource(properties));
-        FusekiServer server = FusekiServer.create().port(0).add("/ds", DatasetGraphFactory.createTxnMem()).build();
+        GraphServer server = GraphServer.create().port(0).add("/ds", DatasetGraphFactory.createTxnMem()).build();
         server.start();
-        FMod_DistributionLifecycle module = new FMod_DistributionLifecycle();
+        DistributionLifecycleService module = new DistributionLifecycleService();
         try {
             // when
             module.serverBeforeStarting(server);
@@ -256,7 +256,7 @@ public class TestFModDistributionLifecycle {
         Collection<KConnectorDesc> connectors = List.of(connectorWithBootstrap("connector-host:9092"));
 
         // when
-        String selected = FMod_DistributionLifecycle.selectBootstrapServers(connectors, "explicit-host:9092");
+        String selected = DistributionLifecycleService.selectBootstrapServers(connectors, "explicit-host:9092");
 
         // then
         assertEquals("explicit-host:9092", selected);
@@ -269,7 +269,7 @@ public class TestFModDistributionLifecycle {
                 List.of(connectorWithBootstrap("shared-host:9092"), connectorWithBootstrap("shared-host:9092"));
 
         // when
-        String selected = FMod_DistributionLifecycle.selectBootstrapServers(connectors, null);
+        String selected = DistributionLifecycleService.selectBootstrapServers(connectors, null);
 
         // then
         assertEquals("shared-host:9092", selected);
@@ -282,7 +282,7 @@ public class TestFModDistributionLifecycle {
                 List.of(connectorWithBootstrap("host-a:9092"), connectorWithBootstrap("host-b:9092"));
 
         // when
-        String selected = FMod_DistributionLifecycle.selectBootstrapServers(connectors, null);
+        String selected = DistributionLifecycleService.selectBootstrapServers(connectors, null);
 
         // then
         assertNull(selected, "Bootstrap servers must not be guessed when connectors target different clusters");
@@ -291,7 +291,7 @@ public class TestFModDistributionLifecycle {
     @Test
     void selectBootstrapServers_noConnectorsYieldsNull() {
         // given, when, then
-        assertNull(FMod_DistributionLifecycle.selectBootstrapServers(List.of(), null));
+        assertNull(DistributionLifecycleService.selectBootstrapServers(List.of(), null));
     }
 
     @Test
@@ -299,15 +299,15 @@ public class TestFModDistributionLifecycle {
         // given
         Configurator.setSingleSource(new PropertiesSource(new Properties()));
         // when, then
-        assertEquals(FMod_DistributionLifecycle.DEFAULT_APP_ID, FMod_DistributionLifecycle.applicationId(),
+        assertEquals(DistributionLifecycleService.DEFAULT_APP_ID, DistributionLifecycleService.applicationId(),
                      "Application id should default to the shared default");
 
         // given
         Properties properties = new Properties();
-        properties.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_APP_ID, "custom-app");
+        properties.setProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_APP_ID, "custom-app");
         Configurator.setSingleSource(new PropertiesSource(properties));
         // when, then
-        assertEquals("custom-app", FMod_DistributionLifecycle.applicationId(),
+        assertEquals("custom-app", DistributionLifecycleService.applicationId(),
                      "Application id should be configurable");
     }
 
@@ -317,29 +317,29 @@ public class TestFModDistributionLifecycle {
         Configurator.setSingleSource(new PropertiesSource(new Properties()));
 
         // when, then
-        assertEquals(FMod_DistributionLifecycle.DEFAULT_CONSUMER_GROUP + "-" +
-                     FMod_DistributionLifecycle.DEFAULT_APP_ID,
-                     FMod_DistributionLifecycle.consumerGroup(),
+        assertEquals(DistributionLifecycleService.DEFAULT_CONSUMER_GROUP + "-" +
+                     DistributionLifecycleService.DEFAULT_APP_ID,
+                     DistributionLifecycleService.consumerGroup(),
                      "Consumer group should default from the application id");
 
         // given
         Properties properties = new Properties();
-        properties.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_APP_ID, "custom-app");
+        properties.setProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_APP_ID, "custom-app");
         Configurator.setSingleSource(new PropertiesSource(properties));
 
         // when, then
-        assertEquals(FMod_DistributionLifecycle.DEFAULT_CONSUMER_GROUP + "-custom-app",
-                     FMod_DistributionLifecycle.consumerGroup(),
+        assertEquals(DistributionLifecycleService.DEFAULT_CONSUMER_GROUP + "-custom-app",
+                     DistributionLifecycleService.consumerGroup(),
                      "Consumer group should incorporate the configured application id");
 
         // given
         properties = new Properties();
-        properties.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_APP_ID, "custom-app");
-        properties.setProperty(FMod_DistributionLifecycle.DISTRIBUTION_LIFECYCLE_CONSUMER_GROUP, "explicit-group");
+        properties.setProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_APP_ID, "custom-app");
+        properties.setProperty(DistributionLifecycleService.DISTRIBUTION_LIFECYCLE_CONSUMER_GROUP, "explicit-group");
         Configurator.setSingleSource(new PropertiesSource(properties));
 
         // when, then
-        assertEquals("explicit-group", FMod_DistributionLifecycle.consumerGroup(),
+        assertEquals("explicit-group", DistributionLifecycleService.consumerGroup(),
                      "Explicit consumer group should override the derived default");
     }
 
@@ -349,10 +349,10 @@ public class TestFModDistributionLifecycle {
         Configurator.setSingleSource(new PropertiesSource(new Properties()));
 
         // when, then
-        assertEquals(FMod_DistributionLifecycle.DEFAULT_LISTENER_THREADS,
-                     FMod_DistributionLifecycle.listenerThreads(),
+        assertEquals(DistributionLifecycleService.DEFAULT_LISTENER_THREADS,
+                     DistributionLifecycleService.listenerThreads(),
                      "Listener threads must default to four so that a slow deletion cannot block other listeners");
-        assertEquals(4, FMod_DistributionLifecycle.listenerThreads(), "The default listener thread count must be four");
+        assertEquals(4, DistributionLifecycleService.listenerThreads(), "The default listener thread count must be four");
 
         // given
         final Properties properties = new Properties();
@@ -360,7 +360,7 @@ public class TestFModDistributionLifecycle {
         Configurator.setSingleSource(new PropertiesSource(properties));
 
         // when, then
-        assertEquals(8, FMod_DistributionLifecycle.listenerThreads(), "Listener threads should be configurable");
+        assertEquals(8, DistributionLifecycleService.listenerThreads(), "Listener threads should be configurable");
     }
 
     @Test
@@ -372,8 +372,8 @@ public class TestFModDistributionLifecycle {
             Configurator.setSingleSource(new PropertiesSource(properties));
 
             // when, then
-            assertEquals(FMod_DistributionLifecycle.DEFAULT_LISTENER_THREADS,
-                         FMod_DistributionLifecycle.listenerThreads(),
+            assertEquals(DistributionLifecycleService.DEFAULT_LISTENER_THREADS,
+                         DistributionLifecycleService.listenerThreads(),
                          "Listener threads should fall back to the default for value " + invalid);
         }
     }
@@ -384,7 +384,7 @@ public class TestFModDistributionLifecycle {
         Configurator.setSingleSource(new PropertiesSource(new Properties()));
 
         // when, then
-        assertEquals(FMod_DistributionLifecycle.DEFAULT_STATE_FILE, FMod_DistributionLifecycle.stateFilePath(),
+        assertEquals(DistributionLifecycleService.DEFAULT_STATE_FILE, DistributionLifecycleService.stateFilePath(),
                      "State file should default to the shared default");
 
         // given
@@ -393,7 +393,7 @@ public class TestFModDistributionLifecycle {
         Configurator.setSingleSource(new PropertiesSource(properties));
 
         // when, then
-        assertEquals("/tmp/custom.state", FMod_DistributionLifecycle.stateFilePath(),
+        assertEquals("/tmp/custom.state", DistributionLifecycleService.stateFilePath(),
                      "State file should be configurable");
     }
 }

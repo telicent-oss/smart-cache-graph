@@ -1,13 +1,29 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.labels.services;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.telicent.LibTestsSCG;
 import io.telicent.core.MainSmartCacheGraph;
-import io.telicent.labels.FMod_LabelsQuery;
+import io.telicent.labels.LabelEndpoints;
 import io.telicent.smart.cache.configuration.Configurator;
 import io.telicent.smart.cache.sources.TelicentHeaders;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -36,7 +52,7 @@ public class TestLabelsQuery {
     @SystemStub
     private static EnvironmentVariables ENV;
 
-    private static FusekiServer SERVER;
+    private static GraphServer SERVER;
 
     private static String BASE_URI;
 
@@ -61,7 +77,7 @@ public class TestLabelsQuery {
         ENV.set("JWKS_URL", "disabled");
         ENV.set("ENABLE_LABELS_QUERY", true);
         SERVER = MainSmartCacheGraph.buildAndRun("--config", BACKUP_URL.getPath());
-        BASE_URI = "http://localhost:" + SERVER.getHttpPort();
+        BASE_URI = "http://localhost:" + SERVER.getPort();
         uploadData(DATA1_URL, DATASET1_NAME);
         uploadData(DATA2_URL, DATASET2_NAME);
         uploadData(NAMED_GRAPH_DATA_URL, DATASET1_NAME, "europe");
@@ -261,7 +277,7 @@ public class TestLabelsQuery {
         SERVER.stop();
         ENV.set("ENABLE_LABELS_QUERY", false);
         SERVER = MainSmartCacheGraph.buildAndRun("--config", BACKUP_URL.getPath());
-        BASE_URI = "http://localhost:" + SERVER.getHttpPort();
+        BASE_URI = "http://localhost:" + SERVER.getPort();
 
         final String jsonRequestBody = """
                 {
@@ -512,7 +528,7 @@ public class TestLabelsQuery {
     @Test
     public void test_name() {
         // given
-        FMod_LabelsQuery fModLabelsQuery = new FMod_LabelsQuery();
+        LabelEndpoints fModLabelsQuery = new LabelEndpoints();
         // when, then
         assertNotNull(fModLabelsQuery.name());
     }

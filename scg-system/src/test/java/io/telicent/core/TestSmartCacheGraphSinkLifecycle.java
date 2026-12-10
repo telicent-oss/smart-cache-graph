@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
 import io.telicent.jena.abac.ABAC;
@@ -374,11 +390,11 @@ public class TestSmartCacheGraphSinkLifecycle {
             throws IOException {
         writeState(state == null ? "{\"distributions\":{}}" : stateJson(state));
         Properties config = new Properties();
-        config.setProperty(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, "true");
+        config.setProperty(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, "true");
         config.setProperty(DistributionLifecycleConfiguration.DISTRIBUTION_LIFECYCLE_STATE_FILE, this.stateFile.toString());
         config.setProperty(DistributionLifecycleConfiguration.REJECT_UNREGISTERED, "false");
         Configurator.setSingleSource(new PropertiesSource(config));
-        var sink = new FMod_FusekiKafkaSCG().getSinkBuilder().apply(this.dataset);
+        var sink = new GraphIngestionService().getSinkBuilder().apply(this.dataset);
         sendInWriteTxn(sink, payloadType.event(DISTRIBUTION_ID));
         Assertions.assertFalse(datasetIsEmpty());
     }
@@ -420,7 +436,7 @@ public class TestSmartCacheGraphSinkLifecycle {
 
     private Sink<Event<Bytes, RdfPayload>> acceptanceSink(Path path, boolean explicitlyRequireRegistration) {
         Properties config = new Properties();
-        config.setProperty(FMod_DistributionLifecycle.ROUTE_TO_NAMED_GRAPHS, "true");
+        config.setProperty(DistributionLifecycleService.ROUTE_TO_NAMED_GRAPHS, "true");
         config.setProperty(DistributionLifecycleConfiguration.DISTRIBUTION_LIFECYCLE_STATE_FILE, path.toString());
         config.setProperty(DistributionLifecycleConfiguration.UNREGISTERED_GRACE_PERIOD, "PT0.005S");
         config.setProperty(DistributionLifecycleConfiguration.UNREGISTERED_GRACE_CHECK_INTERVAL, "PT0.001S");
@@ -428,7 +444,7 @@ public class TestSmartCacheGraphSinkLifecycle {
             config.setProperty(DistributionLifecycleConfiguration.REJECT_UNREGISTERED, "true");
         }
         Configurator.setSingleSource(new PropertiesSource(config));
-        return new FMod_FusekiKafkaSCG().getSinkBuilder().apply(this.dataset);
+        return new GraphIngestionService().getSinkBuilder().apply(this.dataset);
     }
 
     private static String stateJson(String state) {

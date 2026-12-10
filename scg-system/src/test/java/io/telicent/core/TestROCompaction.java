@@ -109,6 +109,34 @@ public class TestROCompaction {
     }
 
     @Test
+    void givenLeftoverCopyFromKilledCompaction_whenCleanedUp_thenNextCompactionSucceeds() throws Exception {
+        // given: a compaction killed part way left its copy behind (ticket 2a)
+        DatasetGraphSwitchable dsg = createDataset();
+        Path leftover = Files.createDirectory(dsg.getContainerPath().resolve("Data-0002-tmp"));
+        Files.writeString(leftover.resolve("nodes.dat"), "partial");
+        assertThrows(RuntimeException.class, () -> ROCompaction.compact(dsg, true, Duration.ofSeconds(10)));
+
+        // when
+        int deleted = ROCompaction.discardLeftoverCopies(dsg, () -> true);
+
+        // then
+        assertEquals(1, deleted);
+        assertEquals(List.of("Data-0001"), storageDirs(dsg));
+        ROCompaction.compact(dsg, true, Duration.ofSeconds(10));
+        assertEquals(List.of("Data-0002"), storageDirs(dsg));
+        assertEquals(TRIPLES, count(dsg));
+    }
+
+    @Test
+    void givenMaintenanceInProgress_whenCleaningUp_thenCopyLeftAlone() throws Exception {
+        DatasetGraphSwitchable dsg = createDataset();
+        Files.createDirectory(dsg.getContainerPath().resolve("Data-0002-tmp"));
+
+        assertEquals(0, ROCompaction.discardLeftoverCopies(dsg, () -> false));
+        assertEquals(List.of("Data-0001", "Data-0002-tmp"), storageDirs(dsg));
+    }
+
+    @Test
     void givenIdleDataset_whenCompacting_thenSwitchesToCompactedCopyAndDeletesOld() throws Exception {
         // given
         DatasetGraphSwitchable dsg = createDataset();

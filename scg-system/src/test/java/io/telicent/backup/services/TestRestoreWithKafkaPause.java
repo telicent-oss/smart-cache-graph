@@ -27,10 +27,10 @@ import io.telicent.smart.cache.projectors.driver.ProjectorDriver;
 import io.telicent.smart.cache.projectors.sinks.NullSink;
 import io.telicent.smart.cache.sources.Event;
 import io.telicent.smart.cache.sources.EventSource;
-import org.apache.jena.fuseki.kafka.FKS;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.DataAccessPointRegistry;
-import org.apache.jena.fuseki.server.DataService;
+import io.telicent.core.runtime.KafkaRuntime;
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphDatasetRegistry;
+import io.telicent.core.runtime.GraphService;
 import org.apache.jena.kafka.KConnectorDesc;
 import org.apache.jena.kafka.common.FusekiProjector;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
@@ -66,7 +66,7 @@ public class TestRestoreWithKafkaPause {
     private static final String DATASET_NAME = "restore-test-ds";
     private static final String DAP_NAME = "/" + DATASET_NAME;
 
-    private DataAccessPointRegistry mockRegistry;
+    private GraphDatasetRegistry mockRegistry;
     private DatasetGraphABAC dsg;
     private DatasetBackupService_Test cut;
     private ObjectNode resultNode;
@@ -77,15 +77,15 @@ public class TestRestoreWithKafkaPause {
         DatasetBackupService_Test.clear();
         fksDrivers().clear();
 
-        mockRegistry = mock(DataAccessPointRegistry.class);
+        mockRegistry = mock(GraphDatasetRegistry.class);
 
         dsg = ABAC.authzDataset(DatasetGraphFactory.createTxnMem(),
                                  null,
                                  LabelsStoreMem.create(),
                                  SysABAC.allowLabel,
                                  null);
-        DataAccessPoint dap = new DataAccessPoint(DAP_NAME,
-                                                  DataService.newBuilder().dataset(dsg).build());
+        GraphDatasetHandle dap = new GraphDatasetHandle(DAP_NAME,
+                                                  GraphService.newBuilder().dataset(dsg).build());
         when(mockRegistry.get(DAP_NAME)).thenReturn(dap);
         // listDatasets() / accessPoints() not exercised here but harmless to wire up
         when(mockRegistry.accessPoints()).thenReturn(List.of(dap));
@@ -254,7 +254,7 @@ public class TestRestoreWithKafkaPause {
                     + resultNode.path(DATASET_NAME).path("reason").asText("<none>"));
             assertTrue(DatasetBackupService_Test.getCallCount(DatasetBackupService_Test.RESTORE_TDB) >= 1,
                        "restoreTDB should have been invoked");
-            // Resume is asynchronous: FKS.resumeProjectors() only clears the pause flag and notifies,
+            // Resume is asynchronous: KafkaRuntime.resumeProjectors() only clears the pause flag and notifies,
             // the projector thread clears atPausePoint itself once it wakes.  Poll rather than
             // assert instantaneously, otherwise this races the projector thread on a loaded runner.
             waitFor(() -> !projector.isAtPausePoint(), Duration.ofSeconds(10),
@@ -273,11 +273,11 @@ public class TestRestoreWithKafkaPause {
     @SuppressWarnings("unchecked")
     private static Map<String, List<ProjectorDriver<Bytes, RdfPayload, Event<Bytes, RdfPayload>>>> fksDrivers() {
         try {
-            Field f = FKS.class.getDeclaredField("DRIVERS");
+            Field f = KafkaRuntime.class.getDeclaredField("DRIVERS");
             f.setAccessible(true);
             return (Map<String, List<ProjectorDriver<Bytes, RdfPayload, Event<Bytes, RdfPayload>>>>) f.get(null);
         } catch (ReflectiveOperationException e) {
-            throw new AssertionError("Failed to reflect FKS.DRIVERS — has the field been renamed?", e);
+            throw new AssertionError("Failed to reflect KafkaRuntime.DRIVERS — has the field been renamed?", e);
         }
     }
 

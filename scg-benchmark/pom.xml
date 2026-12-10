@@ -50,13 +50,14 @@
             <groupId>io.telicent.smart-caches</groupId>
             <artifactId>data-security-plugin-rdf-abac</artifactId>
             <version>${dependency.rdf-abac}</version>
+            <exclusions>
+                <exclusion><groupId>org.apache.jena</groupId><artifactId>jena-fuseki-main</artifactId></exclusion>
+                <exclusion><groupId>org.apache.jena</groupId><artifactId>jena-fuseki-core</artifactId></exclusion>
+                <exclusion><groupId>io.telicent.jena</groupId><artifactId>rdf-abac-fuseki</artifactId></exclusion>
+                <exclusion><groupId>io.telicent.jena</groupId><artifactId>jena-fuseki-kafka-module</artifactId></exclusion>
+            </exclusions>
         </dependency>
 
-        <dependency>
-            <groupId>io.telicent.jena</groupId>
-            <artifactId>rdf-abac-fuseki</artifactId>
-            <version>${dependency.rdf-abac}</version>
-        </dependency>
 
         <!-- For Mocking HTTP Requests/Responses -->
         <dependency>

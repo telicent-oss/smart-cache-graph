@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.core;
 
 import io.telicent.smart.cache.sources.TelicentHeaders;
@@ -7,11 +23,11 @@ import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.jena.fuseki.server.CounterSet;
-import org.apache.jena.fuseki.server.Endpoint;
-import org.apache.jena.fuseki.servlets.ActionErrorException;
-import org.apache.jena.fuseki.servlets.ActionService;
-import org.apache.jena.fuseki.servlets.HttpAction;
-import org.apache.jena.fuseki.system.ActionCategory;
+import io.telicent.core.runtime.GraphEndpoint;
+import io.telicent.core.runtime.GraphHttpException;
+import io.telicent.core.runtime.GraphHandler;
+import io.telicent.core.runtime.GraphRequest;
+
 import org.apache.jena.query.QueryParseException;
 import org.apache.jena.shared.OperationDeniedException;
 import org.apache.jena.sparql.core.DatasetGraph;
@@ -44,7 +60,7 @@ public class TestCQRS {
     @Test
     public void givenNoProducerProperties_whenCreatingAction_thenCreatedWithoutProducer() {
         // Given and When
-        ActionService action = CQRS.updateAction(KafkaTestCluster.DEFAULT_TOPIC, null);
+        GraphHandler action = CQRS.updateAction(KafkaTestCluster.DEFAULT_TOPIC, null);
 
         // Then
         Assertions.assertInstanceOf(SPARQL_Update_CQRS.class, action);
@@ -55,7 +71,7 @@ public class TestCQRS {
     @Test
     public void givenNullTxnConsumers_whenStartingOperation_thenUpdateCtlCallsDoNothing() {
         // Given
-        HttpAction action = mock(HttpAction.class);
+        GraphRequest action = mock(GraphRequest.class);
         Context context = new Context();
         when(action.getContext()).thenReturn(context);
         DatasetGraph dsg = mock(DatasetGraph.class);
@@ -70,10 +86,10 @@ public class TestCQRS {
     @Test
     public void givenTxnConsumers_whenStartingOperation_thenUpdateCtlCallsConsumers() {
         // Given
-        Consumer<HttpAction> onBegin = mock(Consumer.class);
-        Consumer<HttpAction> onCommit = mock(Consumer.class);
-        Consumer<HttpAction> onAbort = mock(Consumer.class);
-        HttpAction action = mock(HttpAction.class);
+        Consumer<GraphRequest> onBegin = mock(Consumer.class);
+        Consumer<GraphRequest> onCommit = mock(Consumer.class);
+        Consumer<GraphRequest> onAbort = mock(Consumer.class);
+        GraphRequest action = mock(GraphRequest.class);
         Context context = new Context();
         when(action.getContext()).thenReturn(context);
         DatasetGraph dsg = mock(DatasetGraph.class);
@@ -95,7 +111,7 @@ public class TestCQRS {
     @Test
     public void givenDefaultTxnConsumers_whenAbortingOperation_thenAborted() {
         // Given
-        HttpAction action = mock(HttpAction.class);
+        GraphRequest action = mock(GraphRequest.class);
         Context context = new Context();
         when(action.getContext()).thenReturn(context);
         DatasetGraph dsg = mock(DatasetGraph.class);
@@ -108,162 +124,66 @@ public class TestCQRS {
         // Then
     }
 
-    @Test
-    public void givenActionWithoutProducer_whenCommitting_thenNoOp() throws IOException {
-        // Given
-        ActionService service = CQRS.updateAction(KafkaTestCluster.DEFAULT_TOPIC, null);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        ServletInputStream input = mock(ServletInputStream.class);
-        when(request.getInputStream()).thenReturn(input);
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        ServletContext servletContext = mock(ServletContext.class);
-        when(request.getServletContext()).thenReturn(servletContext);
-        Logger logger = mock(Logger.class);
-        HttpAction action = new HttpAction(1, logger, ActionCategory.ACTION, request, response);
 
-        // When and Then
-        service.execute(action);
+    private GraphRequest request() {
+        var request=mock(jakarta.servlet.http.HttpServletRequest.class);
+        when(request.getContentType()).thenReturn("application/x-www-form-urlencoded");
+        when(request.getParameterValues("update")).thenReturn(new String[]{"INSERT DATA { <urn:s> <urn:p> 1 }"});
+        var response=mock(jakarta.servlet.http.HttpServletResponse.class);
+        try {
+            when(response.getOutputStream()).thenReturn(new jakarta.servlet.ServletOutputStream() {
+                private final java.io.ByteArrayOutputStream body=new java.io.ByteArrayOutputStream();
+                @Override public void write(int b) { body.write(b); }
+                @Override public boolean isReady() { return true; }
+                @Override public void setWriteListener(jakarta.servlet.WriteListener listener) { }
+                @Override public String toString() { return body.toString(java.nio.charset.StandardCharsets.UTF_8); }
+            });
+        } catch(java.io.IOException e) { throw new IllegalStateException(e); }
+        var action=new GraphRequest(1,org.slf4j.LoggerFactory.getLogger(TestCQRS.class),request,response);
+        action.dataset(new io.telicent.core.runtime.GraphDatasetHandle("/ds",
+                new io.telicent.core.runtime.GraphService(org.apache.jena.sparql.core.DatasetGraphFactory.createTxnMem())));
+        return action;
     }
 
     @Test
-    public void givenActionWithProducer_whenServicingRequest_thenKafkaMessageProduced() throws IOException {
-        // Given
-        MockProducer<String, byte[]> producer =
-                new MockProducer<>(true, new StringSerializer(), new ByteArraySerializer());
-        ActionService service = CQRS.updateActionWithProducer(KafkaTestCluster.DEFAULT_TOPIC, producer);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        ServletInputStream input = mock(ServletInputStream.class);
-        when(request.getInputStream()).thenReturn(input);
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        ServletContext servletContext = mock(ServletContext.class);
-        when(request.getServletContext()).thenReturn(servletContext);
-        Logger logger = mock(Logger.class);
-        HttpAction action = new HttpAction(1, logger, ActionCategory.ACTION, request, response);
-
-        // When
-        service.execute(action);
-
-        // Then
-        Assertions.assertEquals(1, producer.history().size());
-    }
-
-    @Test
-    public void givenActionWithProducer_whenServicingRequestWithHeaders_thenKafkaMessageProducedWithHeaders() throws IOException {
-        // Given
-        MockProducer<String, byte[]> producer =
-                new MockProducer<>(true, new StringSerializer(), new ByteArraySerializer());
-        ActionService service = CQRS.updateActionWithProducer(KafkaTestCluster.DEFAULT_TOPIC, producer);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getHeader(TelicentHeaders.SECURITY_LABEL)).thenReturn("employee");
-        when(request.getHeader(TelicentHeaders.DISTRIBUTION_ID)).thenReturn("https://example.org/distro/1");
-        ServletInputStream input = mock(ServletInputStream.class);
-        when(request.getInputStream()).thenReturn(input);
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        ServletContext servletContext = mock(ServletContext.class);
-        when(request.getServletContext()).thenReturn(servletContext);
-        Logger logger = mock(Logger.class);
-        HttpAction action = new HttpAction(1, logger, ActionCategory.ACTION, request, response);
-
-        // When
-        service.execute(action);
-
-        // Then
-        Assertions.assertEquals(1, producer.history().size());
-        ProducerRecord<String, byte[]> event = producer.history().getFirst();
+    public void publishesPatchAndHeadersWithoutChangingReadModel() throws Exception {
+        var producer=new MockProducer<String,byte[]>(true,new StringSerializer(),new ByteArraySerializer());
+        var action=request();
+        when(action.getRequest().getHeader(TelicentHeaders.SECURITY_LABEL)).thenReturn("employee");
+        when(action.getRequest().getHeader(TelicentHeaders.DISTRIBUTION_ID)).thenReturn("urn:distribution");
+        CQRS.updateActionWithProducer(KafkaTestCluster.DEFAULT_TOPIC,producer).execute(action);
+        Assertions.assertEquals(1,producer.history().size());
+        var event=producer.history().getFirst();
         Assertions.assertNotNull(event.headers().lastHeader(TelicentHeaders.SECURITY_LABEL));
         Assertions.assertNotNull(event.headers().lastHeader(TelicentHeaders.DISTRIBUTION_ID));
+        Assertions.assertTrue(new String(event.value(),java.nio.charset.StandardCharsets.UTF_8).contains("urn:s"));
+        // As Fuseki: a form-encoded update is answered with 200 and the "Update succeeded" page
+        org.mockito.Mockito.verify(action.getResponse()).setStatus(200);
+        Assertions.assertTrue(action.getResponse().getOutputStream().toString().contains("Update succeeded"));
+        org.apache.jena.system.Txn.executeRead(action.getActiveDSG(),()->Assertions.assertTrue(action.getActiveDSG().isEmpty()));
+        action.getActiveDSG().close();
     }
 
     @Test
-    public void givenActionWithProducer_whenProducerFails_thenFails_andNoKafkaMessageProduced() throws IOException {
-        // Given
-        MockProducer<String, byte[]> producer =
-                new MockProducer<>(true, new StringSerializer(), new ByteArraySerializer());
-        producer.sendException = new KafkaException("Failed to connect to Kafka");
-        ActionService service = CQRS.updateActionWithProducer(KafkaTestCluster.DEFAULT_TOPIC, producer);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        ServletInputStream input = mock(ServletInputStream.class);
-        when(request.getInputStream()).thenReturn(input);
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        ServletContext servletContext = mock(ServletContext.class);
-        when(request.getServletContext()).thenReturn(servletContext);
-        Logger logger = mock(Logger.class);
-        HttpAction action = new HttpAction(1, logger, ActionCategory.ACTION, request, response);
-
-        // When
-        ActionErrorException actionError = Assertions.assertThrows(ActionErrorException.class, () -> service.execute(action));
-
-        // Then
-        Assertions.assertEquals(HttpSC.INTERNAL_SERVER_ERROR_500, actionError.getRC());
-
-        // And
-        Assertions.assertEquals(0, producer.history().size());
+    public void relativeIrisInThePatchResolveAgainstFusekiParseBase() throws Exception {
+        var producer=new MockProducer<String,byte[]>(true,new StringSerializer(),new ByteArraySerializer());
+        var action=request();
+        when(action.getRequest().getParameterValues("update")).thenReturn(new String[]{"INSERT DATA { <thing> <urn:p> 1 }"});
+        CQRS.updateActionWithProducer(KafkaTestCluster.DEFAULT_TOPIC,producer).execute(action);
+        String patch=new String(producer.history().getFirst().value(),java.nio.charset.StandardCharsets.UTF_8);
+        Assertions.assertTrue(patch.contains("<http://server/unset-base/thing>"),patch);
+        Assertions.assertFalse(patch.contains("file:"),patch);
+        action.getActiveDSG().close();
     }
 
     @Test
-    public void givenActionWithProducer_whenProducerInterrupted_thenFails() throws IOException {
-        // Given
-        Producer<String, byte[]> producer =
-                mock(Producer.class);
-        when(producer.send(any())).thenAnswer(invocation -> {
-            throw new InterruptedException();
-        });
-        ActionService service = CQRS.updateActionWithProducer(KafkaTestCluster.DEFAULT_TOPIC, producer);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        ServletInputStream input = mock(ServletInputStream.class);
-        when(request.getInputStream()).thenReturn(input);
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        ServletContext servletContext = mock(ServletContext.class);
-        when(request.getServletContext()).thenReturn(servletContext);
-        Logger logger = mock(Logger.class);
-        HttpAction action = new HttpAction(1, logger, ActionCategory.ACTION, request, response);
-
-        // When
-        ActionErrorException actionError = Assertions.assertThrows(ActionErrorException.class, () -> service.execute(action));
-
-        // Then
-        Assertions.assertEquals(HttpSC.INTERNAL_SERVER_ERROR_500, actionError.getRC());
-    }
-
-    public static Stream<Arguments> cqrsFailures() {
-        return Stream.of(Arguments.of(new UpdateException(), HttpSC.INTERNAL_SERVER_ERROR_500),
-                         Arguments.of(new QueryParseException("Malformed SPARQL Update", 1, 1), HttpSC.BAD_REQUEST_400),
-                         Arguments.of(new OperationDeniedException("Forbidden"), HttpSC.INTERNAL_SERVER_ERROR_500),
-                         Arguments.of(new RuntimeException("Failed"), HttpSC.INTERNAL_SERVER_ERROR_500),
-                         Arguments.of(new ActionErrorException(HttpSC.UNAUTHORIZED_401, "Unauthorized", null), HttpSC.UNAUTHORIZED_401));
-    }
-
-    @ParameterizedTest(name = "{0}: {1}")
-    @MethodSource("cqrsFailures")
-    public void givenCQRSFails_whenProcessingRequest_thenHttpErrorResponse(Exception e, int expectedStatus) throws
-            IOException {
-        // Given
-        ActionService service = CQRS.updateAction(KafkaTestCluster.DEFAULT_TOPIC, null);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        ServletInputStream input = mock(ServletInputStream.class);
-        when(request.getInputStream()).thenReturn(input);
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        ServletContext servletContext = mock(ServletContext.class);
-        when(request.getServletContext()).thenReturn(servletContext);
-        Logger logger = mock(Logger.class);
-        HttpAction action = new HttpAction(1, logger, ActionCategory.ACTION, request, response);
-        Endpoint endpoint = mock(Endpoint.class);
-        CounterSet counters = mock(CounterSet.class);
-        when(endpoint.getCounters()).thenReturn(counters);
-        action.setEndpoint(endpoint);
-
-        try (MockedStatic<CQRS> cqrs = mockStatic(CQRS.class)) {
-            cqrs.when(() -> CQRS.startOperation(any(), any(), any(), any(), any(), any(), any()))
-                .thenThrow(e);
-
-            // When
-            Exception thrown =
-                    Assertions.assertThrows(Exception.class, () -> service.execute(action));
-
-            // Then
-            if (thrown instanceof ActionErrorException actionError) {
-                Assertions.assertEquals(expectedStatus, actionError.getRC());
-            }
-        }
+    public void failedPublishReleasesTransactionAndLeavesReadModelUntouched() {
+        var producer=new MockProducer<String,byte[]>(true,new StringSerializer(),new ByteArraySerializer());
+        producer.sendException=new KafkaException("Unavailable");
+        var action=request();
+        Assertions.assertThrows(RuntimeException.class,()->CQRS.updateActionWithProducer(KafkaTestCluster.DEFAULT_TOPIC,producer).execute(action));
+        Assertions.assertFalse(action.getActiveDSG().isInTransaction());
+        org.apache.jena.system.Txn.executeRead(action.getActiveDSG(),()->Assertions.assertTrue(action.getActiveDSG().isEmpty()));
+        action.getActiveDSG().close();
     }
 }

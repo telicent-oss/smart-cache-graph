@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.backup.services;
 
 import io.telicent.backup.utils.RSAKeyPairGenerator;
@@ -5,7 +21,7 @@ import io.telicent.LibTestsSCG;
 import io.telicent.core.MainSmartCacheGraph;
 import io.telicent.labels.services.TestLabelsQuery;
 import io.telicent.smart.cache.configuration.Configurator;
-import org.apache.jena.fuseki.main.FusekiServer;
+import io.telicent.core.runtime.GraphServer;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -39,7 +55,7 @@ public class TestBackupAndRestoreWithEncryption {
     @SystemStub
     protected static EnvironmentVariables ENV;
 
-    protected static FusekiServer SERVER;
+    protected static GraphServer SERVER;
 
     protected static String BASE_URI;
 
@@ -78,7 +94,7 @@ public class TestBackupAndRestoreWithEncryption {
         ENV.set("BACKUPS_PUBLIC_KEY_URL", publicKeyUrl);
         ENV.set("BACKUPS_PASSKEY", passkey);
         SERVER = MainSmartCacheGraph.buildAndRun("--config", CONFIG_URL.getPath());
-        BASE_URI = "http://localhost:" + SERVER.getHttpPort();
+        BASE_URI = "http://localhost:" + SERVER.getPort();
         uploadData(DATA1_URL, DATASET1_NAME);
         uploadData(DATA2_URL, DATASET2_NAME);
     }

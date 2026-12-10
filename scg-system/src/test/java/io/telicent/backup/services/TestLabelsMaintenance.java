@@ -1,3 +1,19 @@
+/*
+ *  Copyright (c) Telicent Ltd.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package io.telicent.backup.services;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -5,8 +21,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.telicent.core.LabelsMaintenanceTestSupport;
 import io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin;
 import io.telicent.smart.cache.storage.*;
-import org.apache.jena.fuseki.server.DataAccessPoint;
-import org.apache.jena.fuseki.server.DataService;
+import io.telicent.core.runtime.GraphDatasetHandle;
+import io.telicent.core.runtime.GraphService;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.junit.jupiter.api.Test;
@@ -15,7 +31,7 @@ import static org.mockito.Mockito.*;
 
 class TestLabelsMaintenance {
     private final DatasetGraph dataset = DatasetGraphFactory.createTxnMem();
-    private final DataAccessPoint dap = new DataAccessPoint("/test", DataService.newBuilder().dataset(dataset).build());
+    private final GraphDatasetHandle dap = new GraphDatasetHandle("/test", GraphService.newBuilder().dataset(dataset).build());
     private final DataSecurityPlugin plugin = mock(DataSecurityPlugin.class);
     private final LabelsMaintenanceTestSupport.MaintainableLabelsStore capability =
             mock(LabelsMaintenanceTestSupport.MaintainableLabelsStore.class);

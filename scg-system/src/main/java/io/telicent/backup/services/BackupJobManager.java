@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
 
 import static io.telicent.backup.utils.JsonFileUtils.OBJECT_MAPPER;
 
-public class BackupJobManager {
+public class BackupJobManager implements AutoCloseable {
 
     // JSON response key
     private static final String ERROR = "error";
@@ -46,6 +46,11 @@ public class BackupJobManager {
     private static final Logger LOG = LoggerFactory.getLogger(BackupJobManager.class);
 
     private final Map<String, BackupJob> jobs = new ConcurrentHashMap<>();
+    /**
+     * Set once a shutdown starts: queued jobs that have not started are then cancelled rather than run, since a
+     * shutdown would otherwise cut them off part way (a restore killed part way leaves its dataset quarantined)
+     */
+    private final java.util.concurrent.atomic.AtomicBoolean closing = new java.util.concurrent.atomic.AtomicBoolean();
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         final Thread thread = new Thread(r, "scg-backup-jobs");
         thread.setDaemon(true);
@@ -59,6 +64,14 @@ public class BackupJobManager {
         this.jobs.put(job.jobId, job);
         LOG.info("[{}] Queued async job {}", operation, job.jobId);
         this.executor.submit(() -> {
+            if (this.closing.get()) {
+                LOG.warn("[{}] Async job {} cancelled before it started: the server is shutting down", operation,
+                         job.jobId);
+                final ObjectNode body = OBJECT_MAPPER.createObjectNode();
+                body.put(ERROR, "Cancelled before it started: the server is shutting down");
+                job.markFailed(new BackupOperationResponse(503, body));
+                return;
+            }
             try {
                 job.markRunning();
                 LOG.info("[{}] >>>> Async job {} started", operation, job.jobId);
@@ -171,6 +184,26 @@ public class BackupJobManager {
                 node.set("result", this.result.deepCopy());
             }
             return node;
+        }
+    }
+    @Override
+    public void close() { this.executor.close(); }
+
+    /**
+     * Stops accepting jobs, cancels queued jobs that have not started, and waits up to {@code timeout} for a running
+     * backup or restore to finish. The running job is not interrupted.
+     *
+     * @param timeout How long to wait
+     * @return {@code true} if no job is still running
+     */
+    public boolean close(java.time.Duration timeout) {
+        this.closing.set(true);
+        this.executor.shutdown();
+        try {
+            return this.executor.awaitTermination(timeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 }

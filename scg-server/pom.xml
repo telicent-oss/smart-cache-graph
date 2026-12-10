@@ -30,7 +30,7 @@
   <artifactId>scg-server</artifactId>
   <packaging>jar</packaging>
 
-  <description>A Fuseki based server for Smart Cache Graph that adds various Telicent specific functionality to the base Fuseki server.</description>
+  <description>Smart Cache Graph HTTP server using Smart Caches Core and Apache Jena.</description>
 
   <properties>
     <skipPublishing>true</skipPublishing>
@@ -47,10 +47,50 @@
       <version>1.2.10-SNAPSHOT</version>
     </dependency>
 
+    <dependency>
+      <groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
     <plugins>
+            <plugin>
+                <!-- The native runtime must not ship Fuseki's server or Jetty, even transitively -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <version>${plugin.enforcer}</version>
+                <executions>
+                    <execution>
+                        <id>no-fuseki-server-or-jetty</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <bannedDependencies>
+                                    <excludes>
+                                        <exclude>org.apache.jena:jena-fuseki-main:*:*:compile</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-main:*:*:runtime</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-core:*:*:compile</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-core:*:*:runtime</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-server:*:*:compile</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-server:*:*:runtime</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-access:*:*:compile</exclude>
+                                        <exclude>org.apache.jena:jena-fuseki-access:*:*:runtime</exclude>
+                                        <exclude>org.eclipse.jetty*:*:*:*:compile</exclude>
+                                        <exclude>org.eclipse.jetty*:*:*:*:runtime</exclude>
+                                    </excludes>
+                                    <message>Fuseki server and Jetty artifacts must not be on the production classpath of the native Graph runtime</message>
+                                </bannedDependencies>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId>
+        <configuration><argLine>@{jacocoArgLine}</argLine></configuration>
+      </plugin>
 
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>

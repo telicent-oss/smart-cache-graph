@@ -143,12 +143,12 @@ class TestRestoreStateServlet {
     }
 
     private String body() {
-        final ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+        final ArgumentCaptor<byte[]> captor = ArgumentCaptor.forClass(byte[].class);
         try {
-            verify(output).print(captor.capture());
+            verify(output).write(captor.capture());
         } catch (IOException e) {
             throw new AssertionError(e);
         }
-        return captor.getValue();
+        return new String(captor.getValue(), java.nio.charset.StandardCharsets.UTF_8);
     }
 }

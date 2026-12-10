@@ -29,10 +29,10 @@ import io.telicent.smart.caches.configuration.auth.policy.TelicentRoles;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.jena.fuseki.main.FusekiMain;
-import org.apache.jena.fuseki.main.FusekiServer;
-import org.apache.jena.fuseki.main.sys.FusekiModule;
-import org.apache.jena.fuseki.main.sys.FusekiModules;
-import org.apache.jena.fuseki.server.DataAccessPointRegistry;
+import io.telicent.core.runtime.GraphServer;
+import io.telicent.core.runtime.GraphLifecycle;
+import java.util.List;
+import io.telicent.core.runtime.GraphDatasetRegistry;
 import org.apache.jena.fuseki.system.FusekiLogging;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,9 +62,9 @@ import static org.mockito.Mockito.reset;
 @SuppressWarnings("rawtypes")
 public class TestBackupData {
 
-    private static FusekiServer server;
+    private static GraphServer server;
 
-    private FMod_BackupData testModule;
+    private BackupEndpoints testModule;
 
     private DatasetBackupService mockService;
 
@@ -102,22 +102,21 @@ public class TestBackupData {
         }
     }
 
-    private FusekiModules generateModulesAndReplaceWithTestModule() {
-        List<FusekiModule> originalModules = SmartCacheGraph.modules().asList();
-        List<FusekiModule> replacedModules = new ArrayList<>();
-        for (FusekiModule module : originalModules) {
-            if (module instanceof FMod_BackupData) {
+    private List<GraphLifecycle> generateModulesAndReplaceWithTestModule() {
+        List<GraphLifecycle> originalModules = SmartCacheGraph.modules();
+        List<GraphLifecycle> replacedModules = new ArrayList<>();
+        for (GraphLifecycle module : originalModules) {
+            if (module instanceof BackupEndpoints) {
                 replacedModules.add(testModule);
             } else {
                 replacedModules.add(module);
             }
         }
-        return FusekiModules.create(replacedModules);
+        return List.copyOf(replacedModules);
     }
 
-    private FusekiServer buildServer(String... args) {
-        return FusekiMain
-                .builder(generateModulesAndReplaceWithTestModule(), args)
+    private GraphServer buildServer(String... args) {
+        return GraphServer.create().services(generateModulesAndReplaceWithTestModule()).configure(args)
                 .build().start();
     }
 
@@ -151,7 +150,7 @@ public class TestBackupData {
     @Test
     public void test_name() {
         // given
-        testModule = new FMod_BackupData();
+        testModule = new BackupEndpoints();
         // when
         // then
         assertFalse(testModule.name().isEmpty());
@@ -160,7 +159,7 @@ public class TestBackupData {
     @Test
     public void test_unrecognised_path() {
         // given
-        testModule = new FMod_BackupData();
+        testModule = new BackupEndpoints();
         server = buildServer("--port=0", "--empty");
         // when
         HttpResponse<InputStream> createBackupResponse =
@@ -173,7 +172,7 @@ public class TestBackupData {
     public void test_disabled() {
         // given
         LibTestsSCG.disableBackups();
-        testModule = new FMod_BackupData();
+        testModule = new BackupEndpoints();
         server = buildServer("--port=0", "--empty");
         // when
         HttpResponse<InputStream> createBackupResponse = makeAuthPOSTCallWithPath(server, "$/backups/create/", "test");
@@ -664,10 +663,10 @@ public class TestBackupData {
     /**
      * Extension of the Backup Module for testing purposes. Uses a test instance of actual back up service.
      */
-    public static class FMod_BackupData_Test extends FMod_BackupData {
+    public static class FMod_BackupData_Test extends BackupEndpoints {
 
         @Override
-        DatasetBackupService getBackupService(DataAccessPointRegistry dapRegistry) {
+        DatasetBackupService getBackupService(GraphDatasetRegistry dapRegistry) {
             return new DatasetBackupService_Test(dapRegistry);
         }
     }
@@ -675,10 +674,10 @@ public class TestBackupData {
     /**
      * Extension of the Backup Module for testing purposes. Causes a null pointer exception to be thrown.
      */
-    public static class FMod_BackupData_Null extends FMod_BackupData {
+    public static class FMod_BackupData_Null extends BackupEndpoints {
 
         @Override
-        DatasetBackupService getBackupService(DataAccessPointRegistry dapRegistry) {
+        DatasetBackupService getBackupService(GraphDatasetRegistry dapRegistry) {
             return null;
         }
     }
@@ -686,10 +685,10 @@ public class TestBackupData {
     /**
      * Extension of the Backup Module for testing purposes. Allows the underlying service to be mocked
      */
-    public class FMod_BackupData_Mock extends FMod_BackupData {
+    public class FMod_BackupData_Mock extends BackupEndpoints {
 
         @Override
-        DatasetBackupService getBackupService(DataAccessPointRegistry dapRegistry) {
+        DatasetBackupService getBackupService(GraphDatasetRegistry dapRegistry) {
             return mockService;
         }
     }

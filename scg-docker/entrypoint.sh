@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # Runs in the smart-cache-graph container, with directory /fuseki/.
-## This starts Fuseki.
+## Starts the native SC Graph server; FUSEKI_DIR remains a compatibility name for existing volumes.
 ## Command line arguments are passed from "docker run"
 
 # env | sort
