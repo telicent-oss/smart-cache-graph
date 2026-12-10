@@ -593,10 +593,10 @@
                     "description": "Search application default host value, as defined by 'service/serviceAccount:port'",
                     "default": "search:8080"
                 },
-                "catalogue": {
+                "catalog": {
                     "type": "string",
-                    "description": "Catalogue API host value, as defined by 'service/serviceAccount:port'",
-                    "default": "catalogue-api:8080"
+                    "description": "Catalog API host value, as defined by 'service/serviceAccount:port'",
+                    "default": "catalog-api:8080"
                 }
             }
         },

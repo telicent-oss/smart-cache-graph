@@ -131,7 +131,7 @@
     <dependency.jackson3>3.3.0</dependency.jackson3>
     <dependency.bouncycastle>1.87</dependency.bouncycastle>
     <dependency.kafka>3.9.2</dependency.kafka>
-    <dependency.kotlin>2.4.21</dependency.kotlin>
+    <dependency.kotlin>2.5.0</dependency.kotlin>
     <dependency.lz4>1.15.0</dependency.lz4>
     <dependency.otel>1.68.0</dependency.otel>
 
@@ -154,7 +154,7 @@
     <!-- CVE-2025-28976 -->
     <dependency.commons-fileupload2>2.0.0-M5</dependency.commons-fileupload2>
     <!-- CVE-2026-1605 -->
-    <dependency.jetty>12.1.15</dependency.jetty>
+    <dependency.jetty>12.1.16</dependency.jetty>
     <dependency.snappy>1.1.10.12</dependency.snappy>
 
 
