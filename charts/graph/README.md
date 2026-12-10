@@ -260,7 +260,7 @@ If either of those details changes, you can use this section to correctly refer 
 | `hosts.auth`              | Auth application default host value, as defined by 'service/serviceAccount:port'                                                                                                                                                   | `auth:8080`          |
 | `hosts.traefikProxy`      | Traefik Proxy application default host value, as defined by 'service/serviceAccount:port'                                                                                                                                          | `traefik-proxy:8080` |
 | `hosts.search`            | Search application default host value, as defined by 'service/serviceAccount:port'                                                                                                                                                 | `search:8080`        |
-| `hosts.catalogue`         | Catalogue API host value, as defined by 'service/serviceAccount:port'                                                                                                                                                              | `catalogue-api:8080` |
+| `hosts.catalog`           | Catalog API host value, as defined by 'service/serviceAccount:port'                                                                                                                                                                | `catalog-api:8080`   |
 
 ### Host(s) Preview Parameters - Contains host information for applications deployed via *telicent-preview* chart
 
@@ -277,16 +277,16 @@ If either of those details changes, you can use this section to correctly refer 
 
 ## Labels query access
 
-With `global.enterprise: true`, the Istio policy allows only Catalogue API to
+With `global.enterprise: true`, the Istio policy allows only Catalog API to
 POST to `/$/labels/catalog` (and its subpaths). Other datasets' labels endpoints
 are not allowed by this chart. The endpoint is enabled by default and can be disabled by setting
 `graph.enableLabelsQuery: false`.
 
 The allowed workload identity is derived from the release namespace and
-`hosts.catalogue`. For the SI service account `catalogue-api` in namespace
-`tc-core`, use `hosts.catalogue: "catalogue-api:8080"` and
+`hosts.catalog`. For the SI service account `catalog-api` in namespace
+`tc-core`, use `hosts.catalog: "catalog-api:8080"` and
 `hosts.enableAutoCorrect: false` to produce
-`cluster.local/ns/tc-core/sa/catalogue-api`. Calls must use Istio mutual TLS so
+`cluster.local/ns/tc-core/sa/catalog-api`. Calls must use Istio mutual TLS so
 that the caller's service account can be authenticated.
 
 ## Helm Unit Tests

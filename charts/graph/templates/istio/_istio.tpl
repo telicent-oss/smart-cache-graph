@@ -28,11 +28,11 @@ Returns the principal used for AI Sparql Builder traffic by the Istio Authorizat
 {{- end -}}
 
 {{/*
-Returns the principal used for Catalogue API traffic by the Istio AuthorizationPolicy
+Returns the principal used for Catalog API traffic by the Istio AuthorizationPolicy
 */}}
-{{- define "graph.cataloguePrincipal" -}}
+{{- define "graph.catalogPrincipal" -}}
 {{- if .Values.global.enterprise -}}
-{{- printf "- cluster.local/ns/%s/sa/%s" .Release.Namespace ( include "graph.serviceAccountCatalogue" .) -}}
+{{- printf "- cluster.local/ns/%s/sa/%s" .Release.Namespace ( include "graph.serviceAccountCatalog" .) -}}
 {{- end -}}
 {{- end -}}
 
