@@ -610,7 +610,7 @@ public class DatasetBackupService {
     }
 
     /**
-     * Takes a rollback point backup of the given datasets, i.e. those a restore is about to replace
+     * Takes a rollback point backup of the given datasets, i.e. those the restore is about to restore
      *
      * @param restoreId   Identifier of the backup being restored, for the rollback point's description
      * @param datasets    Datasets to back up, never empty
@@ -916,7 +916,8 @@ public class DatasetBackupService {
      *
      * @param datasets Datasets to summarise; those without an entry in the response (skipped) are left out
      * @param response Restore response
-     * @return Summary, e.g. {@code knowledge: <reason>; ontology: <reason>}
+     * @return Summary, e.g. {@code knowledge: <reason>}. As datasets after the first failure are skipped, this
+     * names a single dataset
      */
     private static String summariseFailures(List<String> datasets, ObjectNode response) {
         return datasets.stream()
@@ -926,8 +927,8 @@ public class DatasetBackupService {
     }
 
     /**
-     * Restores the datasets that passed the pre-restore checks, in order. Any not ready make the restore as a whole
-     * unsuccessful.
+     * Restores the datasets before the first one to fail its pre-restore check, in order. If any dataset was not
+     * ready, the restore as a whole is unsuccessful.
      * <p>
      * A dataset that cannot start its restore (see {@link #restoreDataset(String, String, ObjectNode)} returning
      * false) stops the datasets after it, which are neither restored nor reported.
@@ -935,7 +936,7 @@ public class DatasetBackupService {
      *
      * @param restorePath Directory of the backup being restored
      * @param targets     All datasets the restore was asked to apply
-     * @param ready       Those that passed the pre-restore checks
+     * @param ready       Those before the first one to fail its pre-restore check
      * @param response    Restore response
      */
     private void restoreAvailableDatasets(String restorePath, List<String> targets, List<String> ready,
@@ -980,7 +981,9 @@ public class DatasetBackupService {
      * @param restorePath the location of the back-up files
      * @param datasetName the dataset to apply the changes too.
      * @param responseNode the results of the operation
-     * @return the success of the operation
+     * @return False if the restore could not start: the dataset does not exist, other maintenance holds it, its Kafka
+     * ingest did not pause, or in-flight requests did not finish. True once it started, even if a module then failed,
+     * which only the dataset's entry in the response shows
      */
     boolean restoreDataset(String restorePath, String datasetName, ObjectNode responseNode) {
         ObjectNode response = OBJECT_MAPPER.createObjectNode();
