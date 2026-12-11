@@ -290,6 +290,15 @@ The allowed workload identity is derived from the release namespace and
 `cluster.local/ns/tc-core/sa/catalog-api`. Calls must use Istio mutual TLS so
 that the caller's service account can be authenticated.
 
+## CORS
+
+The chart passes `/fuseki/cors/cors.properties` to Fuseki using `--CORS`.
+This keeps Fuseki's default origins, methods and allowed headers and adds
+`Retry-After` to the exposed response headers so browser clients can read retry hints.
+The CORS ConfigMap is managed separately from `configMap.existingFusekiConfigMap`.
+For deployments outside this chart, include `Retry-After` in `exposedHeaders` in
+the properties file supplied to Fuseki's `--CORS` option.
+
 ## Helm Unit Tests
 The `Unit Tests for Helm Chart` workflow runs `helm unittest` against the chart to run all the `*_test.yaml` files founder under `charts/graph`.
 

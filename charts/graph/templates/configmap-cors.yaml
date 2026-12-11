@@ -1,0 +1,13 @@
+{{- /*
+Copyright (C) 2026 Telicent Limited
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "graph.fullname" . }}-cors
+  namespace: {{ include "graph.namespace" . | quote }}
+  labels:
+    {{- include "graph.labels" . | nindent 4 }}
+data:
+  cors.properties: |
+{{ .Files.Get "files/cors.properties" | indent 4 }}

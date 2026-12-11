@@ -1,5 +1,9 @@
 # Smart Cache Graph
 
+## 1.2.10 (Unreleased as yet)
+
+- The Graph Helm chart now supplies an explicit Fuseki CORS configuration exposing `Retry-After` to browser clients.
+
 ## 1.2.9
 - Performance improvements by updating RDF ABAC to v4.2.5
   - Removed bloom filter from RocksDB for increased label store performance over 4M entries.  
