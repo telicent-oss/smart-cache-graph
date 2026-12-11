@@ -20,8 +20,6 @@ tests:
             to:
               - operation:
                   paths:
-                    - /$/labels/catalog
-                    - /$/labels/catalog/*
                     - /catalog/access/labels
                     - /catalog/access/labels/*
                   methods: [POST]

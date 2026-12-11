@@ -278,9 +278,11 @@ If either of those details changes, you can use this section to correctly refer 
 ## Labels query access
 
 With `global.enterprise: true`, the Istio policy allows only Catalog API to
-POST to `/$/labels/catalog` (and its subpaths). Other datasets' labels endpoints
-are not allowed by this chart. The endpoint is enabled by default and can be disabled by setting
-`graph.enableLabelsQuery: false`.
+POST to `/catalog/access/labels` (and its subpaths), which returns only the labels the caller can see.
+
+The admin labels query endpoint (`/$/labels/<dataset>`) is not allowed by this chart's Istio policy for any dataset.
+It returns raw security labels without ABAC filtering and requires the `ADMIN_SYSTEM` role. The endpoint is enabled by
+default and can be disabled by setting `graph.enableLabelsQuery: false`.
 
 The allowed workload identity is derived from the release namespace and
 `hosts.catalog`. For the SI service account `catalog-api` in namespace

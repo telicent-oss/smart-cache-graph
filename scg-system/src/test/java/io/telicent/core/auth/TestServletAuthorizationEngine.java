@@ -1,8 +1,13 @@
 package io.telicent.core.auth;
 
 import io.telicent.servlet.auth.jwt.PathExclusion;
+import io.telicent.servlet.auth.jwt.servlet5.AuthenticatedHttpServletRequest;
+import io.telicent.smart.caches.configuration.auth.UserInfo;
 import io.telicent.smart.caches.configuration.auth.policy.Policy;
 import io.telicent.smart.caches.configuration.auth.policy.TelicentPermissions;
+import io.telicent.smart.caches.configuration.auth.policy.TelicentRoles;
+import io.telicent.smart.caches.server.auth.roles.AuthorizationResult;
+import io.telicent.smart.caches.server.auth.roles.AuthorizationStatus;
 import jakarta.servlet.http.HttpServletRequest;
 import org.apache.jena.fuseki.server.DataAccessPoint;
 import org.junit.jupiter.api.Assertions;
@@ -14,9 +19,11 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -178,5 +185,81 @@ public class TestServletAuthorizationEngine {
 
         // Then
         Assertions.assertArrayEquals(SCG_AuthPolicy.BACKUP_DELETE.values(), permissions.values());
+    }
+
+    private static ServletAuthorizationContext prepareAuthenticatedContext(String servletPath, String role,
+                                                                           List<String> permissions) {
+        AuthenticatedHttpServletRequest request = mock(AuthenticatedHttpServletRequest.class);
+        when(request.getServletPath()).thenReturn(servletPath);
+        when(request.getPathInfo()).thenReturn(null);
+        when(request.isUserInRole(anyString())).thenReturn(false);
+        when(request.isUserInRole(role)).thenReturn(true);
+        when(request.getAttribute(UserInfo.class.getCanonicalName())).thenReturn(
+                UserInfo.builder().permissions(permissions).build());
+        return new ServletAuthorizationContext(request);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "knowledge", "catalog" })
+    public void givenUserRoleOnly_whenAccessingLabelsQuery_thenDenied(String datasetName) {
+        // Given
+        ServletAuthorizationContext context =
+                prepareAuthenticatedContext("/$/labels/" + datasetName, TelicentRoles.USER,
+                                            List.of(TelicentPermissions.readPermission(datasetName)));
+        InspectableServletAuthorizationEngine engine = createEngine();
+
+        // When
+        AuthorizationResult result = engine.authorize(context);
+
+        // Then
+        Assertions.assertEquals(AuthorizationStatus.DENIED, result.status());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "knowledge", "catalog" })
+    public void givenAdminSystemRole_whenAccessingLabelsQuery_thenAllowed(String datasetName) {
+        // Given
+        ServletAuthorizationContext context =
+                prepareAuthenticatedContext("/$/labels/" + datasetName, TelicentRoles.ADMIN_SYSTEM,
+                                            List.of(TelicentPermissions.readPermission(datasetName)));
+        InspectableServletAuthorizationEngine engine = createEngine();
+
+        // When
+        AuthorizationResult result = engine.authorize(context);
+
+        // Then
+        Assertions.assertEquals(AuthorizationStatus.ALLOWED, result.status());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "knowledge", "catalog" })
+    public void givenAdminSystemRoleWithoutReadPermission_whenAccessingLabelsQuery_thenDenied(String datasetName) {
+        // Given
+        // Role and permission policies must both pass, so the admin role alone is not enough
+        ServletAuthorizationContext context =
+                prepareAuthenticatedContext("/$/labels/" + datasetName, TelicentRoles.ADMIN_SYSTEM, List.of());
+        InspectableServletAuthorizationEngine engine = createEngine();
+
+        // When
+        AuthorizationResult result = engine.authorize(context);
+
+        // Then
+        Assertions.assertEquals(AuthorizationStatus.DENIED, result.status());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "knowledge", "catalog" })
+    public void givenUserRoleOnly_whenAccessingAccessLabels_thenAllowed(String datasetName) {
+        // Given
+        ServletAuthorizationContext context =
+                prepareAuthenticatedContext("/" + datasetName + "/access/labels", TelicentRoles.USER,
+                                            List.of(TelicentPermissions.readPermission(datasetName)));
+        InspectableServletAuthorizationEngine engine = createEngine();
+
+        // When
+        AuthorizationResult result = engine.authorize(context);
+
+        // Then
+        Assertions.assertEquals(AuthorizationStatus.ALLOWED, result.status());
     }
 }

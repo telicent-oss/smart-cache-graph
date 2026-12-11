@@ -1,5 +1,15 @@
 # Smart Cache Graph
 
+## 1.2.10
+- **Breaking change**: the security labels query endpoint (`/$/labels/{datasetName}`) now requires the `ADMIN_SYSTEM`
+  role, in line with the compaction and backup endpoints. It returns raw security labels without ABAC filtering, so
+  non-admin clients that previously called it will now receive `403 Forbidden` and should use
+  `/{datasetName}/access/labels` instead, which only returns labels the caller can see
+- A warning is logged at startup when `ENABLE_LABELS_QUERY` is enabled
+- Helm chart (0.2.5)
+    - The internal Istio policy no longer allows Catalog API to call `/$/labels/catalog`, which it no longer uses.
+      Catalog API keeps access to `/catalog/access/labels`
+
 ## 1.2.9
 - Performance improvements by updating RDF ABAC to v4.2.5
   - Removed bloom filter from RocksDB for increased label store performance over 4M entries.  

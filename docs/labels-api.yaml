@@ -59,6 +59,10 @@ paths:
       description: |
         Retrieves a list of the security labels for a given triple.
 
+        This is an administrative endpoint. It returns raw security labels without any ABAC filtering, so it is only
+        available when `ENABLE_LABELS_QUERY=true` and callers must have the `ADMIN_SYSTEM` role. Non-admin clients should
+        use `/{datasetName}/access/labels` (see `access-api.yaml`), which only returns what the caller can see.
+
         The triples to look up may be supplied under either a `quads` or a `triples` key, but not both.
 
         Each triple may optionally specify the `graph` to look in. If omitted the default graph is used. A graph of `*`
@@ -174,6 +178,12 @@ paths:
                           items:
                             type: string
                             description: List of the labels.
+        '401':
+          description: The request did not include a valid JWT. Only returned when JWT authentication is enabled.
+        '403':
+          description: >-
+            The caller does not have the `ADMIN_SYSTEM` role, or lacks read permission for the dataset. Only returned
+            when JWT authentication and authorization policy enforcement are both enabled.
         '500':
           description: Internal server error.
           content:

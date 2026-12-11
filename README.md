@@ -130,7 +130,7 @@ For other endpoints provided by the various Telicent modules added to Fuseki the
 | `/$/backups/*`         | `ADMIN_SYSTEM` | `backup.read`                                       |
 | `/$/compactall`        | `ADMIN_SYSTEM` | `api.<dataset>.compact` for all configured datasets |
 | `/$/compact/<dataset>` | `ADMIN_SYSTEM` | `api.<dataset>.compact`                             |
-| `/$/labels/<dataset>`  | `USER`         | `api.<dataset>.read`                                |
+| `/$/labels/<dataset>`  | `ADMIN_SYSTEM` | `api.<dataset>.read`                                |
 | `/<dataset>/access/*`  | `USER`         | `api.<dataset>.read`                                |
 
 `/<dataset>/access/*` covers the `query`, `triples` and `labels` access endpoints.
@@ -249,8 +249,10 @@ have them queued behind a deletion.
 
 ### `ENABLE_LABELS_QUERY`
 
-Setting this to `false` will disable the security label query endpoint at `http://{hostname}/$/labels/{datasetName}`. More
-information about this endpoint can be found in the [API docs](docs/labels-api.yaml). Non-admin clients should use `http://{hostname}/{datasetName}/access/labels`, 
+Setting this to `true` will enable the security label query endpoint at `http://{hostname}/$/labels/{datasetName}`. It is
+disabled by default. The endpoint returns raw security labels without ABAC filtering, so it is an administrative endpoint
+and callers must have the `ADMIN_SYSTEM` role (requests from other users get `403 Forbidden`). A warning is logged at startup
+whenever it is enabled. More information about this endpoint can be found in the [API docs](docs/labels-api.yaml). Non-admin clients should use `http://{hostname}/{datasetName}/access/labels`, 
 which returns only what the caller can see ([Access Queries](docs/access-queries.md#access-labels-endpoint)) and is always enabled. You can also run a Docker
 container with the endpoint enabled which can be accessed from the API docs by running:
 
