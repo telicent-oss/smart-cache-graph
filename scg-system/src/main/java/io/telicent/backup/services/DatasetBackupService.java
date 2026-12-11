@@ -574,23 +574,7 @@ public class DatasetBackupService {
         }
         boolean decompressDir = false;
         try {
-            if (checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX)) {
-                unzipDirectory(restorePath + ZIP_SUFFIX, restorePath);
-                decompressDir = true;
-            } else if (checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX)) {
-                final Path encZipFilePath = Path.of(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX);
-                final Path decryptedZipPath = Path.of(restorePath + ZIP_SUFFIX);
-                try {
-                    encryptionUtils.decryptFile(encZipFilePath, decryptedZipPath);
-                    LOG.debug("Successfully decrypted file: {} as {}", encZipFilePath, decryptedZipPath);
-                    unzipDirectory(decryptedZipPath, Path.of(restorePath));
-                    decompressDir = true;
-                } finally {
-                    // A leftover decrypted zip would be picked up by a later restore instead of the encrypted original
-                    Files.deleteIfExists(decryptedZipPath);
-                }
-            }
-
+            decompressDir = decompressBackup(restorePath);
             final List<String> targets = resolveRestoreTargets(restorePath, specificDatasetIfAny, response);
             if (targets.isEmpty()) {
                 response.put(BACKUP_SUCCESS, false);
@@ -613,6 +597,27 @@ public class DatasetBackupService {
                 cleanupDirectory(restorePath);
             }
         }
+    }
+
+    private boolean decompressBackup(String restorePath) throws PGPException, IOException {
+        if (checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX)) {
+            unzipDirectory(restorePath + ZIP_SUFFIX, restorePath);
+            return true;
+        }
+        if (checkPathExistsAndIsFile(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX)) {
+            final Path encZipFilePath = Path.of(restorePath + ZIP_SUFFIX + ENCRYPTION_SUFFIX);
+            final Path decryptedZipPath = Path.of(restorePath + ZIP_SUFFIX);
+            try {
+                encryptionUtils.decryptFile(encZipFilePath, decryptedZipPath);
+                LOG.debug("Successfully decrypted file: {} as {}", encZipFilePath, decryptedZipPath);
+                unzipDirectory(decryptedZipPath, Path.of(restorePath));
+                return true;
+            } finally {
+                // A leftover decrypted zip would be picked up by a later restore instead of the encrypted original
+                Files.deleteIfExists(decryptedZipPath);
+            }
+        }
+        return false;
     }
 
     /**
