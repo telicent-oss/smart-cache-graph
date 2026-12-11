@@ -131,12 +131,12 @@
                     "properties": {
                         "databaseName": {
                             "type": "string",
-                            "description": "Dedicated H2 database base path for the lifecycle tracker.",
+                            "description": "H2 database base path for authoritative lifecycle state. MUST be on a persistent volume; H2 appends .mv.db. Only used when graph.routeToNamedGraphs is true.",
                             "default": "/fuseki/databases/distribution-lifecycle-hibernate"
                         },
                         "stateFile": {
                             "type": "string",
-                            "description": "Path to the Distribution Lifecycle state file, which MUST be on a persistent volume. Only used when graph.routeToNamedGraphs is true.",
+                            "description": "Path to the JSON file of current distribution states that the tracker publishes and query filtering reads. MUST be on a persistent volume. Only used when graph.routeToNamedGraphs is true.",
                             "default": "/fuseki/databases/distribution-lifecycle-state.json"
                         },
                         "listenerThreads": {
