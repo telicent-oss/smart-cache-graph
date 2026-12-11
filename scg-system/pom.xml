@@ -39,6 +39,12 @@
     </properties>
 
     <dependencies>
+        <dependency>
+            <groupId>io.telicent.smart-caches.storage</groupId>
+            <artifactId>distribution-state-hibernate</artifactId>
+            <version>${dependency.storage}</version>
+        </dependency>
+
 
         <!-- Internal dependencies -->
 
