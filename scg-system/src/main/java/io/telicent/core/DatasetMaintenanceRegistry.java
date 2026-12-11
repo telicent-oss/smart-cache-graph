@@ -24,7 +24,11 @@ public final class DatasetMaintenanceRegistry {
          */
         RO_COMPACTION("RO Compaction"),
         BACKUP("backup"),
-        RESTORE("restore");
+        RESTORE("restore"),
+        /**
+         * Reserves the dataset for a restore's pre-check, without rejecting any requests
+         */
+        RESTORE_CHECK("restore check");
 
         private final String displayName;
 
@@ -141,6 +145,7 @@ public final class DatasetMaintenanceRegistry {
             MaintenanceIndicator maintenance = ACTIVE_MAINTENANCE.get(dataset);
             String rejection = gate.switching ? "RO Compaction switching" : null;
             if (rejection == null && maintenance != null
+                    && maintenance.operation() != MaintenanceOperation.RESTORE_CHECK
                     && !(read && maintenance.operation() == MaintenanceOperation.RO_COMPACTION)) {
                 rejection = maintenance.operation().displayName();
             }

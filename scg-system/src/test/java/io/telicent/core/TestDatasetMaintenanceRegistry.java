@@ -59,6 +59,31 @@ public class TestDatasetMaintenanceRegistry {
         assertFalse(DatasetMaintenanceRegistry.isMaintenanceInProgress(dataset));
     }
 
+    @Test
+    void restoreCheck_whenHeld_blocksOtherMaintenanceButAdmitsRequests() throws IOException {
+        DatasetGraphSwitchable dataset = createPersistentSwitchableDataset();
+        Optional<DatasetMaintenanceRegistry.MaintenanceHandle> check =
+                DatasetMaintenanceRegistry.begin(dataset, "/ds",
+                                                 DatasetMaintenanceRegistry.MaintenanceOperation.RESTORE_CHECK);
+        assertTrue(check.isPresent());
+        assertTrue(check.get().isTracked());
+
+        try (DatasetMaintenanceRegistry.RequestAdmission read = DatasetMaintenanceRegistry.admitRequest(dataset, true);
+             DatasetMaintenanceRegistry.RequestAdmission write = DatasetMaintenanceRegistry.admitRequest(dataset,
+                                                                                                          false)) {
+            assertTrue(read.allowed(), "Reads must be admitted during a restore check");
+            assertTrue(write.allowed(), "Writes must be admitted during a restore check");
+        }
+        assertTrue(DatasetMaintenanceRegistry.begin(dataset, "/ds",
+                                                    DatasetMaintenanceRegistry.MaintenanceOperation.COMPACTION)
+                                             .isEmpty(),
+                   "No other maintenance may start while a restore check holds the dataset");
+
+        DatasetMaintenanceRegistry.end(check.get());
+
+        assertFalse(DatasetMaintenanceRegistry.isMaintenanceInProgress(dataset));
+    }
+
     // -----------------------------------------------------------------------------------
     // Draining requests admitted before a maintenance operation started.  begin() stops new
     // requests being admitted, so the count can only fall and the wait is bounded.

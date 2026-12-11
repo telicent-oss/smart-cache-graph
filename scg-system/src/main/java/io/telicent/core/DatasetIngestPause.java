@@ -9,8 +9,10 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -130,6 +132,22 @@ public final class DatasetIngestPause {
             }
         }
         return matches;
+    }
+
+    /**
+     * Gets the projector names that {@link #pause(String, Duration)} would pause for a dataset, normalised so that names for the same
+     * projector compare equal. Two datasets whose sets share a name must not be paused independently at the same
+     * time: whichever resumes first would resume ingest the other still needs paused.
+     *
+     * @param datasetName Dataset name, e.g. {@code /knowledge}
+     * @return Normalised projector names, e.g. {@code /knowledge} and {@code /knowledge/upload}
+     */
+    public Set<String> connectorKeysFor(String datasetName) {
+        Set<String> keys = new LinkedHashSet<>();
+        for (String connector : connectorsFor(datasetName)) {
+            keys.add(normalise(connector));
+        }
+        return keys;
     }
 
     /**
