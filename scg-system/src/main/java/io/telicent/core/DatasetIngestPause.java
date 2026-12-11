@@ -135,7 +135,7 @@ public final class DatasetIngestPause {
     }
 
     /**
-     * The projectors {@link #pause(String, Duration)} would pause for a dataset, normalised so that names for the same
+     * Gets the projector names that {@link #pause(String, Duration)} would pause for a dataset, normalised so that names for the same
      * projector compare equal. Two datasets whose sets share a name must not be paused independently at the same
      * time: whichever resumes first would resume ingest the other still needs paused.
      *
