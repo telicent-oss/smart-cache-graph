@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   maven-build:
-    uses: telicent-oss/shared-workflows/.github/workflows/maven.yml@main
+    uses: telicent-oss/shared-workflows/.github/workflows/maven.yml@chore/TELDEVOPS-1292 
     permissions:
       contents: write
       id-token: write
