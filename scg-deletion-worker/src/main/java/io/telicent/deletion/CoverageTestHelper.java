@@ -1,80 +1,82 @@
-package sonartest;
+package io.telicent.deletion;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
+// TEMPORARY - TELDEVOPS-1292 coverage test, revert after testing
+public final class CoverageTestHelper {
 
-public final class CoverageProbe {
-
-    private CoverageProbe() {
+    private CoverageTestHelper() {
     }
 
-    public static String normalise(String input) {
-        if (input == null) {
-            return "";
-        }
-        String trimmed = input.trim();
-        if (trimmed.isEmpty()) {
-            return "";
-        }
-        return trimmed.toLowerCase(Locale.ROOT);
+    public static int add(int a, int b) {
+        return a + b;
     }
 
-    public static List<String> splitWords(String input) {
-        List<String> words = new ArrayList<>();
-        String normalised = normalise(input);
-        if (normalised.isEmpty()) {
-            return words;
-        }
-        for (String part : normalised.split("\\s+")) {
-            if (!part.isEmpty()) {
-                words.add(part);
-            }
-        }
-        return words;
+    public static int subtract(int a, int b) {
+        return a - b;
     }
 
-    public static int countVowels(String input) {
-        int count = 0;
-        for (char c : normalise(input).toCharArray()) {
-            if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u') {
-                count++;
-            }
-        }
-        return count;
+    public static int multiply(int a, int b) {
+        return a * b;
     }
 
-    public static String longestWord(String input) {
-        String longest = "";
-        for (String word : splitWords(input)) {
-            if (word.length() > longest.length()) {
-                longest = word;
-            }
+    public static int divide(int a, int b) {
+        if (b == 0) {
+            return 0;
         }
-        return longest;
+        return a / b;
     }
 
-    public static boolean isPalindrome(String input) {
-        String cleaned = normalise(input).replace(" ", "");
-        int left = 0;
-        int right = cleaned.length() - 1;
-        while (left < right) {
-            if (cleaned.charAt(left) != cleaned.charAt(right)) {
-                return false;
-            }
-            left++;
-            right--;
+    public static int max(int a, int b) {
+        if (a > b) {
+            return a;
         }
-        return true;
+        return b;
     }
 
-    public static int clamp(int value, int min, int max) {
-        if (value < min) {
-            return min;
+    public static int min(int a, int b) {
+        if (a < b) {
+            return a;
         }
-        if (value > max) {
-            return max;
+        return b;
+    }
+
+    public static int abs(int a) {
+        if (a < 0) {
+            return -a;
+        }
+        return a;
+    }
+
+    public static boolean isEven(int a) {
+        return a % 2 == 0;
+    }
+
+    public static boolean isPositive(int a) {
+        return a > 0;
+    }
+
+    public static int clamp(int value, int low, int high) {
+        if (value < low) {
+            return low;
+        }
+        if (value > high) {
+            return high;
         }
         return value;
+    }
+
+    public static int sumUpTo(int n) {
+        int total = 0;
+        for (int i = 1; i <= n; i++) {
+            total += i;
+        }
+        return total;
+    }
+
+    public static int factorial(int n) {
+        int result = 1;
+        for (int i = 2; i <= n; i++) {
+            result *= i;
+        }
+        return result;
     }
 }
