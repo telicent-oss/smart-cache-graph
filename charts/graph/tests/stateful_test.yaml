@@ -4,6 +4,7 @@ templates:
   - templates/statefulset.yaml
   - templates/configmap-env.yaml
   - templates/configmap-fuseki.yaml
+  - templates/configmap-cors.yaml
 
 set:
   replicas: 2
@@ -157,3 +158,25 @@ tests:
             limits:
               cpu: "1000m"
               memory: "1Gi"
+  - it: should load the managed CORS file even with an external Fuseki ConfigMap
+    template: templates/statefulset.yaml
+    set:
+      configMap.existingFusekiConfigMap: external-fuseki
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --CORS=/fuseki/cors/cors.properties
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: cors-config-volume
+            mountPath: /fuseki/cors
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: cors-config-volume
+            configMap:
+              name: RELEASE-NAME-graph-cors
+      - isNotEmpty:
+          path: spec.template.metadata.annotations["checksum/configCors"]
