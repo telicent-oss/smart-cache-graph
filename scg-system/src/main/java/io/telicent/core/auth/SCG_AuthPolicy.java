@@ -103,9 +103,9 @@ public class SCG_AuthPolicy {
         addPolicy(policies, getPathPrefix(dap) + "access/*", DEFAULT_ROLES);
 
         // Labels Query - /$/labels/<dataset>
-        // Default roles
+        // Admin roles only, this endpoint returns raw security labels without any ABAC filtering
         String datasetName = Strings.CI.removeStart(dap.getName(), "/");
-        addPolicy(policies, "/$/labels/" + datasetName, DEFAULT_ROLES);
+        addPolicy(policies, "/$/labels/" + datasetName, ADMIN_ROLES);
 
         // Compact endpoint for this dataset
         addPolicy(policies, "/$/compact/" + datasetName, ADMIN_ROLES);

@@ -415,6 +415,18 @@ public class TestAccessLabels {
         assertEquals(all, visibleToAnyone);
     }
 
+    @Test
+    public void givenUserRoleWithReadPermission_whenQueryingAdminEndpoint_thenForbidden() throws Exception {
+        final String token = LibTestsSCG.tokenBuilder(USER1)
+                                        .claim("roles", List.of("USER"))
+                                        .claim("permissions", List.of(TelicentPermissions.readPermission(DATASET_NAME)))
+                                        .compact();
+        final HttpResponse<String> response =
+                callWithToken("$/labels/" + DATASET_NAME, token, triplesRequest(null, "*", "*", "*"));
+
+        assertEquals(403, response.statusCode(), response.body());
+    }
+
     // Authentication and authorization
 
     @Test

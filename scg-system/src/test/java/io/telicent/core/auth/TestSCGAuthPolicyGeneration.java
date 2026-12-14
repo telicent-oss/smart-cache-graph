@@ -135,7 +135,7 @@ public class TestSCGAuthPolicyGeneration {
         verifyRoles(policies, "/" + datasetName + "/access/*", SCG_AuthPolicy.DEFAULT_ROLES.values());
         verifyMatchingPolicy(policies, "/" + datasetName + "/access/labels", PolicyKind.REQUIRE_ANY,
                              SCG_AuthPolicy.DEFAULT_ROLES.values());
-        verifyRoles(policies, "/$/labels/" + datasetName, SCG_AuthPolicy.DEFAULT_ROLES.values());
+        verifyRoles(policies, "/$/labels/" + datasetName, SCG_AuthPolicy.ADMIN_ROLES.values());
         verifyRoles(policies, "/$/compact/" + datasetName, SCG_AuthPolicy.ADMIN_ROLES.values());
         verifyRoles(policies, "/$/compaction/jobs/" + datasetName, SCG_AuthPolicy.ADMIN_ROLES.values());
         verifyRoles(policies, "/$/compaction/jobs/" + datasetName + "/*", SCG_AuthPolicy.ADMIN_ROLES.values());
