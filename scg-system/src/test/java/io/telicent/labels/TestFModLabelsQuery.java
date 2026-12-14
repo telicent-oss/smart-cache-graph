@@ -19,20 +19,16 @@ public class TestFModLabelsQuery {
         Configurator.reset();
     }
 
-    private static void configure(String jwksUrl, String authzFlag) {
+    private static void configure(String jwksUrl) {
         Properties properties = new Properties();
         properties.put(AuthConstants.ENV_JWKS_URL, jwksUrl);
-        if (authzFlag != null) {
-            //noinspection removal
-            properties.put(AuthConstants.FEATURE_FLAG_AUTHORIZATION, authzFlag);
-        }
         Configurator.setSingleSource(new PropertiesSource(properties));
     }
 
     @Test
     public void givenAuthEnabled_whenBuildingStartupWarning_thenStatesAdminOnly() {
         // Given
-        configure("https://example.org/jwks.json", null);
+        configure("https://example.org/jwks.json");
 
         // When
         String warning = FMod_LabelsQuery.startupWarning();
@@ -44,26 +40,13 @@ public class TestFModLabelsQuery {
     @Test
     public void givenJwtAuthDisabled_whenBuildingStartupWarning_thenStatesEndpointIsOpen() {
         // Given
-        configure(AuthConstants.AUTH_DISABLED, null);
+        configure(AuthConstants.AUTH_DISABLED);
 
         // When
         String warning = FMod_LabelsQuery.startupWarning();
 
         // Then
         assertTrue(warning.contains("anyone who can reach the server"), warning);
-        assertFalse(warning.contains(TelicentRoles.ADMIN_SYSTEM), warning);
-    }
-
-    @Test
-    public void givenAuthzDisabled_whenBuildingStartupWarning_thenStatesAnyAuthenticatedUser() {
-        // Given
-        configure("https://example.org/jwks.json", "false");
-
-        // When
-        String warning = FMod_LabelsQuery.startupWarning();
-
-        // Then
-        assertTrue(warning.contains("any authenticated user"), warning);
         assertFalse(warning.contains(TelicentRoles.ADMIN_SYSTEM), warning);
     }
 }

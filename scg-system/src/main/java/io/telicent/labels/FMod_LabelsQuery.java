@@ -49,7 +49,9 @@ public class FMod_LabelsQuery implements FusekiAutoModule {
     @Override
     public void configured(FusekiServer.Builder serverBuilder, DataAccessPointRegistry dapRegistry, Model configModel) {
         if (isLabelsQueryEnabled()) {
-            LOG.warn(startupWarning());
+            if (LOG.isWarnEnabled()) {
+                LOG.warn(startupWarning());
+            }
             final List<LabelsQueryService> queryServices = getLabelsQueryService(dapRegistry);
             for(LabelsQueryService queryService : queryServices) {
                 serverBuilder.addServlet("/$/labels" + queryService.getDatasetName(), new LabelsQueryServlet(queryService));
@@ -63,17 +65,12 @@ public class FMod_LabelsQuery implements FusekiAutoModule {
      *
      * @return Warning message
      */
-    @SuppressWarnings("removal")
     static String startupWarning() {
         String prefix = ENABLE_LABELS_QUERY + " is enabled: the /$/labels/<dataset> endpoint is live and returns raw "
                         + "security labels for all data without ABAC filtering. ";
         if (Objects.equals(Configurator.get(AuthConstants.ENV_JWKS_URL), AuthConstants.AUTH_DISABLED)) {
             return prefix + "JWT authentication is disabled (" + AuthConstants.ENV_JWKS_URL + "="
                    + AuthConstants.AUTH_DISABLED + "), so anyone who can reach the server can call it.";
-        }
-        if (!Configurator.get(AuthConstants.FEATURE_FLAG_AUTHORIZATION, Boolean::parseBoolean, true)) {
-            return prefix + "Authorization policy enforcement is disabled (" + AuthConstants.FEATURE_FLAG_AUTHORIZATION
-                   + "=false), so any authenticated user can call it.";
         }
         return prefix + "Access is restricted to users with the " + TelicentRoles.ADMIN_SYSTEM + " role.";
     }
