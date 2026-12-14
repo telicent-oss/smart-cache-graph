@@ -30,6 +30,9 @@ import org.junit.jupiter.api.Test;
 import java.io.InputStream;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.apache.jena.graph.Graph.emptyGraph;
 import static org.apache.jena.http.HttpLib.execute;
@@ -94,6 +97,30 @@ class TestCORSHeadersSCG {
         assertEquals(200, response.statusCode());
         String actualAllowedHeaders = HttpLib.responseHeader(response, HttpNames.hAccessControlAllowHeaders);
         assertNull(actualAllowedHeaders, "No headers expected given invalid request");
+    }
+
+    @Test
+    void chart_cors_exposes_retry_after_on_actual_responses() throws Exception {
+        FusekiServer chartServer = SmartCacheGraph.construct(
+                "--port=0", "--empty", "--CORS=../charts/graph/files/cors.properties").start();
+        try {
+            HttpRequest request = HttpLib.requestBuilderFor(chartServer.serverURL() + "$/ping")
+                    .uri(toRequestURI(chartServer.serverURL() + "$/ping"))
+                    .header("Origin", "http://localhost:5173")
+                    .GET().build();
+            HttpResponse<String> response = HttpEnv.getDftHttpClient().send(
+                    request, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode());
+            assertEquals("http://localhost:5173",
+                    response.headers().firstValue("Access-Control-Allow-Origin").orElseThrow());
+            Set<String> exposed = Arrays.stream(response.headers()
+                    .firstValue("Access-Control-Expose-Headers").orElseThrow().split(","))
+                    .map(String::trim).collect(Collectors.toSet());
+            assertEquals(Set.of("Cache-Control", "Content-Language", "Content-Length", "Content-Type",
+                    "Expires", "Last-Modified", "Pragma", "Retry-After"), exposed);
+        } finally {
+            chartServer.stop();
+        }
     }
 
     private HttpResponse<InputStream> makeOptionsCallWithGivenAllowHeaders(String accessControlRequestHeaders) {

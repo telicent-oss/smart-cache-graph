@@ -33,6 +33,18 @@ public class TestDatasetIngestPause {
     }
 
     @Test
+    void givenNestedDatasets_whenFindingConnectorKeys_thenNormalisedAndSharedProjectorShowsInBoth() {
+        DatasetIngestPause pauser = pauser(List.of("knowledge/sub/", "/knowledge/upload", "/other"), Set.of());
+
+        Set<String> outer = pauser.connectorKeysFor("/knowledge");
+        Set<String> inner = pauser.connectorKeysFor("knowledge/sub");
+
+        assertEquals(List.of("/knowledge", "/knowledge/sub", "/knowledge/upload"), List.copyOf(outer));
+        assertEquals(Set.of("/knowledge/sub"), inner);
+        assertFalse(java.util.Collections.disjoint(outer, inner));
+    }
+
+    @Test
     void givenNoRegisteredConnectors_whenFindingConnectors_thenOnlyDatasetName() {
         assertEquals(List.of("/ds"), pauser(List.of(), Set.of()).connectorsFor("/ds"));
     }

@@ -20,7 +20,7 @@ import io.telicent.smart.cache.configuration.Configurator;
 import io.telicent.smart.cache.distribution.lifecycle.config.DistributionLifecycleConfiguration;
 import io.telicent.smart.cache.distribution.lifecycle.events.listeners.DistributionLifecycleListener;
 import io.telicent.smart.cache.distribution.lifecycle.store.DistributionLifecycleStateStore;
-import io.telicent.smart.cache.distribution.lifecycle.store.apps.AppDistributionLifecycleStoreFile;
+import io.telicent.smart.cache.distribution.lifecycle.store.hibernate.HibernateDistributionLifecycleStateStore;
 import io.telicent.smart.cache.distribution.lifecycle.tracker.DistributionLifecycleTracker;
 import io.telicent.smart.cache.distribution.lifecycle.tracker.DistributionLifecycleTrackerRegistry;
 import io.telicent.smart.cache.security.data.distribution.DistributionLifecycleFilters;
@@ -28,6 +28,8 @@ import io.telicent.smart.cache.security.data.distribution.DistributionLifecycleS
 import io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin;
 import io.telicent.smart.cache.security.data.plugins.DataSecurityPluginLoader;
 import io.telicent.smart.cache.sources.kafka.config.KafkaConfiguration;
+import io.telicent.smart.cache.storage.hibernate.configuration.DatabaseConfiguration;
+import io.telicent.smart.cache.storage.hibernate.configuration.h2.H2Configuration;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.jena.fuseki.kafka.FKRegistry;
 import org.apache.jena.fuseki.main.FusekiServer;
@@ -41,7 +43,6 @@ import org.apache.jena.sparql.core.DatasetGraphWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.File;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -90,7 +91,11 @@ public class FMod_DistributionLifecycle implements FusekiModule {
     private volatile DistributionLifecycleTracker tracker;
     @SuppressWarnings("java:S3077")
     private volatile DistributionLifecycleStateStore stateStore;
+    @SuppressWarnings("java:S3077")
+    private volatile DistributionLifecycleStateFileWriter stateFileWriter;
     private volatile boolean stopped;
+    // Whether tracker startup has completed and published its state, i.e. readiness may report READY
+    private volatile boolean trackerReady;
     @SuppressWarnings("java:S3077")
     private volatile ExecutorService trackerStarter;
 
@@ -263,7 +268,8 @@ public class FMod_DistributionLifecycle implements FusekiModule {
     }
 
     /**
-     * Stops the tracker (by closing the Kafka event source and sinks) Closes the state store so its state is flushed.
+     * Stops the tracker (by closing the Kafka event source and sinks), stops writing the state file, and closes the state
+     * store.
      */
     private void closeTracker() {
         if (this.tracker != null) {
@@ -271,6 +277,14 @@ public class FMod_DistributionLifecycle implements FusekiModule {
                 this.tracker.close();
             } finally {
                 this.tracker = null;
+            }
+        }
+        this.trackerReady = false;
+        if (this.stateFileWriter != null) {
+            try {
+                this.stateFileWriter.close();
+            } finally {
+                this.stateFileWriter = null;
             }
         }
         if (this.stateStore != null) {
@@ -313,13 +327,25 @@ public class FMod_DistributionLifecycle implements FusekiModule {
         try {
             while (!Thread.currentThread().isInterrupted()) {
                 try {
+                    // The state file is what the lifecycle query filters and readiness read, the tracker rewrites it
+                    // from the state store as lifecycle events change distribution states
+                    this.stateFileWriter =
+                            new DistributionLifecycleStateFileWriter(Path.of(stateFile), application, () -> this.stateStore,
+                                                                     stateFilePublicationListener(stateFile));
                     this.tracker = createTracker(server, bootstrapServers, kafkaProperties, application, topic, dlqTopic,
                                                  consumerGroup, stateFile);
                     this.stateStore = this.tracker.getStateStore();
                     if (this.stopped || Thread.currentThread().isInterrupted()) {
                         return;
                     }
+                    // Publish the caught-up states before reporting ready, so filters never see a stale file once ready
+                    this.stateFileWriter.write();
+                    this.trackerReady = true;
                     this.readiness.markReady();
+                    if (this.stateFileWriter.isFailing()) {
+                        // A scheduled write failed after ours succeeded, its failure report must not be overwritten
+                        this.readiness.markFailed(stateFileUnpublishedReason(stateFile, null));
+                    }
                     // Publish only after catch-up succeeds. Failed attempts close their stores and are never exposed.
                     this.ingestStateStore.complete(this.stateStore);
                     LOGGER.info(
@@ -357,11 +383,21 @@ public class FMod_DistributionLifecycle implements FusekiModule {
         }
     }
 
+    /**
+     * Creates the tracker's state store, Smart Cache Storage's Hibernate store backed by an H2 file database
+     *
+     * @param databaseName H2 database base path, H2 adds the {@code .mv.db} extension
+     * @return State store
+     */
+    DistributionLifecycleStateStore createStateStore(String databaseName) {
+        return new HibernateDistributionLifecycleStateStore(H2Configuration.prepareFileConnectionProperties(
+                DatabaseConfiguration.builder().database(databaseName).build(), null));
+    }
+
     DistributionLifecycleTracker createTracker(FusekiServer server, String bootstrapServers, Properties kafkaProperties,
                                                String application, String topic, String dlqTopic, String consumerGroup,
                                                String stateFile) {
-        this.stateStore =
-                AppDistributionLifecycleStoreFile.builder().app(application).stateFile(new File(stateFile)).build();
+        this.stateStore = createStateStore(DatabaseConfiguration.fromConfigurator().getDatabase());
 
         KafkaConfiguration kafkaConfig = KafkaConfiguration.builder()
                                                            .bootstrapServers(bootstrapServers)
@@ -378,8 +414,12 @@ public class FMod_DistributionLifecycle implements FusekiModule {
                                                                                SmartCacheGraph.VERSION, this.stateStore,
                                                                                graphDeletion);
 
+        List<DistributionLifecycleListener> listeners = new ArrayList<>(List.of(listener));
+        if (this.stateFileWriter != null) {
+            listeners.add(this.stateFileWriter);
+        }
         DistributionLifecycleTracker created = DistributionLifecycleConfiguration.createTracker(
-                kafkaConfig, application, this.stateStore, listenerThreads(), List.of(listener));
+                kafkaConfig, application, this.stateStore, listenerThreads(), listeners);
         // NB - Only replace the registered tracker once ours has been successfully created, a failed (or retried)
         //      startup attempt must not close and clear whatever tracker is currently registered
         DistributionLifecycleTrackerRegistry.reset();
@@ -443,6 +483,35 @@ public class FMod_DistributionLifecycle implements FusekiModule {
             }
         }
         return false;
+    }
+
+    /**
+     * Reflects state file publication failures in readiness: the filters can't see current lifecycle state while the
+     * file can't be published, so Graph must not report ready, and it may again once publishing recovers
+     *
+     * @param stateFile State file path
+     * @return Publication listener
+     */
+    DistributionLifecycleStateFileWriter.PublicationListener stateFilePublicationListener(String stateFile) {
+        return new DistributionLifecycleStateFileWriter.PublicationListener() {
+            @Override
+            public void failed(RuntimeException error) {
+                readiness.markFailed(stateFileUnpublishedReason(stateFile, error));
+            }
+
+            @Override
+            public void recovered() {
+                // During startup readiness is reported once the tracker has caught up and published its state
+                if (trackerReady) {
+                    readiness.markReady();
+                }
+            }
+        };
+    }
+
+    private static String stateFileUnpublishedReason(String stateFile, RuntimeException error) {
+        return "Distribution lifecycle state file " + stateFile + " cannot be published, distribution graphs are hidden "
+               + "until it is" + (error != null ? ": " + rootMessage(error) : "");
     }
 
     private static String rootMessage(Throwable error) {

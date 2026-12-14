@@ -152,7 +152,7 @@ This is the prerequisite for distribution lifecycle filtering described below.
 ### `DISTRIBUTION_LIFECYCLE_ENABLED`
 
 When set to `true` (and [`ROUTE_TO_NAMED_GRAPHS`](#route_to_named_graphs) is also `true`) the distribution lifecycle
-tracker is started. The tracker consumes the distribution lifecycle Kafka topic, maintains the state file described
+tracker is started. The tracker consumes the distribution lifecycle Kafka topic, maintains the Hibernate state store described
 below and acts on delete events by deleting the corresponding named graph and its labels. When unset, or set to `false`,
 no tracker is started.
 
@@ -167,6 +167,19 @@ themselves, such as duplicate consumer group IDs, stop the server and fail start
 The Helm chart sets this for you when `graph.routeToNamedGraphs` is enabled — see the
 [chart README](charts/graph/README.md).
 
+### `DATABASE_NAME`
+
+With the tracker enabled, Graph constructs Smart Cache Storage's existing
+`HibernateDistributionLifecycleStateStore` using `DatabaseConfiguration` and `H2Configuration`.
+Set `DATABASE_NAME` to a dedicated absolute H2 database base path and persist its parent directory.
+The chart defaults `graph.distributionLifecycle.databaseName` to
+`/fuseki/databases/distribution-lifecycle-hibernate`; H2 appends `.mv.db`.
+If `DATABASE_NAME` is not set the tracker fails to start and Graph reports not ready.
+
+There is no migration from the previous JSON state file. On the first start with a new database the tracker replays the
+lifecycle topic from the beginning and only reports ready once it has caught up, so Kafka must retain the lifecycle
+history needed for that rebuild.
+
 ### `DISTRIBUTION_LIFECYCLE_STATE_FILE`
 
 Path to a JSON file that describes the lifecycle state of each known distribution. When set (and
@@ -175,11 +188,13 @@ only named graphs whose corresponding distribution is currently in the `Active` 
 Distributions in any other state (`Unregistered`, `Registered`, `Withdrawn`, `Deleted`, or any unrecognised value) are
 hidden from query results regardless of the user's attributes.
 
-The file is written by this server's own lifecycle tracker as it consumes the lifecycle topic, provided
-[`DISTRIBUTION_LIFECYCLE_ENABLED`](#distribution_lifecycle_enabled) is `true`. Its format is defined by the
-[`distribution-lifecycle` module](https://github.com/telicent-oss/smart-caches-core) in Smart Caches Core.
+When [`DISTRIBUTION_LIFECYCLE_ENABLED`](#distribution_lifecycle_enabled) is `true` the file is written by this
+server's own lifecycle tracker. The tracker keeps its full state in the [`DATABASE_NAME`](#database_name) database, and
+publishes only the current state of each distribution to this file: once it has caught up at startup, before reporting
+ready, and then shortly after each lifecycle event, with bursts of events coalesced into a single write. When the
+tracker is disabled the file can instead be maintained by another process.
 
-The read side is decoupled from the write side: the file is re-read on demand whenever its modification time or size
+The read side is decoupled from the write side: the file is re-read on demand whenever its content
 changes, atomic update via a sibling `<file>.tmp` file is supported, and a `<file>.bak` is used as a fallback if the
 primary file is unreadable. The expected JSON shape is:
 
@@ -198,10 +213,9 @@ If the file is missing, malformed, or refers to a different application (see
 
 Has no effect when `ROUTE_TO_NAMED_GRAPHS` is not enabled; a warning will be logged at server startup in that case.
 
-The file must be held on persistent storage. If it is lost between restarts then this server's view of the lifecycle
-state and the event driven view of it get out of step and the lifecycle can no longer be reliably enforced. The Helm
-chart therefore defaults it to `/fuseki/databases/distribution-lifecycle-state.json`, alongside the Kafka state files on
-the datasets volume.
+The Helm chart defaults it to `/fuseki/databases/distribution-lifecycle-state.json`, alongside the Kafka state files on
+the datasets volume. Previous versions of Graph kept their full tracker state in this file, the tracker now overwrites
+it with the smaller current-state format, so keep a copy of the old file if you may need to roll back.
 
 ### Distribution acceptance during Kafka ingest
 

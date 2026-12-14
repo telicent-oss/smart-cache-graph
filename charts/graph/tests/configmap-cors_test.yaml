@@ -1,0 +1,16 @@
+suite: CORS configuration tests
+templates:
+  - templates/configmap-cors.yaml
+tests:
+  - it: exposes Retry-After even with an external Fuseki ConfigMap
+    set:
+      configMap.existingFusekiConfigMap: external-fuseki
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-graph-cors
+      - matchRegex:
+          path: data["cors.properties"]
+          pattern: '(?m)^exposedHeaders=.*Pragma, Retry-After$'

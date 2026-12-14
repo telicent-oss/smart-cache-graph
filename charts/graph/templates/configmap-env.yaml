@@ -29,6 +29,7 @@ data:
 
   {{- if .Values.graph.routeToNamedGraphs }}
   DISTRIBUTION_LIFECYCLE_ENABLED: "true"
+  DATABASE_NAME: {{ .Values.graph.distributionLifecycle.databaseName | quote }}
   DISTRIBUTION_LIFECYCLE_STATE_FILE: {{ .Values.graph.distributionLifecycle.stateFile | quote }}
   DISTRIBUTION_LIFECYCLE_LISTENER_THREADS: {{ .Values.graph.distributionLifecycle.listenerThreads | quote }}
   {{- end }}

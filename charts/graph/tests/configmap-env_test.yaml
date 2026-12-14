@@ -93,3 +93,20 @@ tests:
       - equal:
           path: data.ENABLE_LABELS_QUERY
           value: "false"
+
+  - it: sets DATABASE_NAME for the lifecycle tracker when named-graph routing is enabled
+    template: templates/configmap-env.yaml
+    set:
+      graph.routeToNamedGraphs: true
+    asserts:
+      - equal:
+          path: data.DATABASE_NAME
+          value: /fuseki/databases/distribution-lifecycle-hibernate
+
+  - it: omits DATABASE_NAME when named-graph routing is disabled
+    template: templates/configmap-env.yaml
+    set:
+      graph.routeToNamedGraphs: false
+    asserts:
+      - notExists:
+          path: data.DATABASE_NAME
