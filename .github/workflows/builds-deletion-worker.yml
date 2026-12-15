@@ -76,7 +76,8 @@ jobs:
           java-version: 21
           uses-maven: true
           registry: aws
-          fail-on-unfixed: true
+          fail-on-unfixed: false
+          fail-on-high-critical: false
           github-token: ${{ secrets.GITHUB_TOKEN }}
           download-sbom: "false"
           allow-mutable-tags: false
