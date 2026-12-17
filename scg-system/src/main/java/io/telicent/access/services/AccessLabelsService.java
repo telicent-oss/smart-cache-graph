@@ -1,10 +1,10 @@
 package io.telicent.access.services;
 
-import io.telicent.jena.abac.core.DatasetGraphABAC;
-import io.telicent.jena.abac.labels.Label;
 import io.telicent.labels.QuadLabels;
 import io.telicent.labels.services.LabelsQueryService;
 import io.telicent.smart.cache.security.data.DataAccessAuthorizer;
+import io.telicent.smart.cache.security.data.labels.DatasetGraphLabelled;
+import io.telicent.smart.cache.security.data.labels.SecurityLabels;
 import io.telicent.smart.cache.security.data.labels.SecurityLabelsApplicator;
 import io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin;
 import org.apache.jena.fuseki.servlets.HttpAction;
@@ -69,15 +69,12 @@ public class AccessLabelsService {
 
     /**
      * Unlabelled quads are visible according to the dataset's default label (authz:tripleDefaultAttributes) so report
-     * that, falling back to deny if the dataset has none
+     * that, falling back to deny if the dataset has none, or isn't a labelled dataset
      */
     private byte[] defaultLabel() {
-        if (datasetGraph instanceof DatasetGraphABAC datasetGraphABAC) {
-            final Label label = datasetGraphABAC.getDefaultLabel();
-            if (label != null) {
-                return label.data();
-            }
-        }
-        return DENY_LABEL.getBytes(StandardCharsets.UTF_8);
+        return dataSecurityPlugin.prepareLabelledDataset(datasetGraph)
+                                 .flatMap(DatasetGraphLabelled::defaultLabel)
+                                 .map(SecurityLabels::encoded)
+                                 .orElseGet(() -> DENY_LABEL.getBytes(StandardCharsets.UTF_8));
     }
 }
