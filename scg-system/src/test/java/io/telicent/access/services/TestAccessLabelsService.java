@@ -36,13 +36,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 /**
@@ -256,6 +260,29 @@ public class TestAccessLabelsService {
 
         assertEquals(1, results.size());
         assertEquals(PUBLIC, results.getFirst().label.toDebugString());
+    }
+
+    @Test
+    public void givenNoDatasetDefaultLabel_whenQueryingUnlabelledQuad_thenDenyLabelAppliesAndNothingReturned() {
+        final AccessLabelsService service = createService(null);
+
+        assertTrue(getLabels(service, SECRET_USER, Quad.defaultGraphIRI, UNLABELLED_IN_DEFAULT).isEmpty());
+    }
+
+    @Test
+    public void givenPluginWithoutLabelledDataset_whenQueryingUnlabelledQuad_thenDenyLabelAppliesAndNothingReturned() {
+        // Given a dataset with a default label that would make the unlabelled quad visible
+        final RdfAbacPlugin plugin = spy(new RdfAbacPlugin());
+        doReturn(Optional.empty()).when(plugin).prepareLabelledDataset(any());
+        final AccessLabelsService service =
+                new AccessLabelsService(createDataset(Label.fromText(PUBLIC)), plugin);
+
+        // When the user can see the unlabelled quad through the dataset's own default label
+        final List<QuadLabels> results = getLabels(service, PUBLIC_USER, Quad.defaultGraphIRI, UNLABELLED_IN_DEFAULT);
+
+        // Then the label reported is deny, as the default label can't be read from a non-labelled dataset
+        assertEquals(1, results.size());
+        assertEquals(SysABAC.denyLabel.toString(), results.getFirst().label.toDebugString());
     }
 
     @Test
