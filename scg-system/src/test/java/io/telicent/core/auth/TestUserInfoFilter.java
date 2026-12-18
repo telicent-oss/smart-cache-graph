@@ -3,7 +3,12 @@ package io.telicent.core.auth;
 import io.telicent.jena.abac.AttributeValueSet;
 import io.telicent.jena.abac.attributes.Attribute;
 import io.telicent.jena.abac.attributes.ValueTerm;
+import io.telicent.jena.abac.ABAC;
+import io.telicent.jena.abac.core.AttributeStoreCache;
 import io.telicent.jena.abac.core.AttributesStoreAuthServer;
+import io.telicent.jena.abac.core.AttributesStoreLocal;
+import io.telicent.jena.abac.labels.Label;
+import io.telicent.jena.abac.labels.Labels;
 import io.telicent.servlet.auth.jwt.JwtServletConstants;
 import io.telicent.smart.caches.configuration.auth.UserInfo;
 import io.telicent.smart.caches.configuration.auth.UserInfoLookup;
@@ -12,10 +17,16 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.apache.jena.sparql.core.DatasetGraph;
+import org.apache.jena.sparql.core.DatasetGraphFactory;
+import org.apache.jena.sparql.core.DatasetGraphWrapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -41,9 +52,10 @@ public class TestUserInfoFilter {
         return request;
     }
 
-    private static AttributeValueSet findAttributes(String username) {
-        AttributesStoreAuthServer attrStore = new AttributesStoreAuthServer(null);
-        return attrStore.attributes(username);
+    private static AttributeValueSet findAttributes(HttpServletRequest request) {
+        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        verify(request).setAttribute(eq(UserInfoFilter.ATTR_ABAC_USERNAME), key.capture());
+        return new AttributesStoreAuthServer(null).attributes(key.getValue());
     }
 
     private static HttpServletRequest applyFilter(UserInfoLookup lookup, String username) throws IOException,
@@ -70,10 +82,10 @@ public class TestUserInfoFilter {
         UserInfoLookup lookup = mockLookup(info);
 
         // When
-        applyFilter(lookup, "test");
+        HttpServletRequest request = applyFilter(lookup, "test");
 
         // Then
-        AttributeValueSet attrs = findAttributes("test");
+        AttributeValueSet attrs = findAttributes(request);
         Assertions.assertNotNull(attrs);
         Assertions.assertTrue(attrs.isEmpty());
     }
@@ -121,10 +133,10 @@ public class TestUserInfoFilter {
         UserInfoLookup lookup = mockLookup(info);
 
         // When
-        applyFilter(lookup, "tester");
+        HttpServletRequest request = applyFilter(lookup, "tester");
 
         // Then
-        AttributeValueSet attrs = findAttributes("tester");
+        AttributeValueSet attrs = findAttributes(request);
         Assertions.assertNotNull(attrs);
         Assertions.assertFalse(attrs.isEmpty());
         verifyAttributes(attrs, attributes);
@@ -141,10 +153,10 @@ public class TestUserInfoFilter {
         UserInfoLookup lookup = mockLookup(info);
 
         // When
-        applyFilter(lookup, "tester");
+        HttpServletRequest request = applyFilter(lookup, "tester");
 
         // Then
-        AttributeValueSet attrs = findAttributes("tester");
+        AttributeValueSet attrs = findAttributes(request);
         Assertions.assertNotNull(attrs);
         Assertions.assertFalse(attrs.isEmpty());
         verifyAttributes(attrs, attributes);
@@ -159,10 +171,10 @@ public class TestUserInfoFilter {
         UserInfoLookup lookup = mockLookup(info);
 
         // When
-        applyFilter(lookup, "tester");
+        HttpServletRequest request = applyFilter(lookup, "tester");
 
         // Then
-        AttributeValueSet attrs = findAttributes("tester");
+        AttributeValueSet attrs = findAttributes(request);
         Assertions.assertNotNull(attrs);
         Assertions.assertTrue(attrs.isEmpty());
         verifyMissingAttributes(attrs, "ignored");
@@ -179,10 +191,10 @@ public class TestUserInfoFilter {
         UserInfoLookup lookup = mockLookup(info);
 
         // When
-        applyFilter(lookup, "tester");
+        HttpServletRequest request = applyFilter(lookup, "tester");
 
         // Then
-        AttributeValueSet attrs = findAttributes("tester");
+        AttributeValueSet attrs = findAttributes(request);
         Assertions.assertNotNull(attrs);
         Assertions.assertFalse(attrs.isEmpty());
         Map<String, Object> expected =
@@ -200,11 +212,36 @@ public class TestUserInfoFilter {
         when(lookup.lookup(any())).thenThrow(new UserInfoLookupException("failed"));
 
         // When
-        applyFilter(lookup, "test");
+        HttpServletRequest request = applyFilter(lookup, "test");
 
         // Then
-        AttributeValueSet attrs = findAttributes("test");
+        AttributeValueSet attrs = findAttributes(request);
         Assertions.assertTrue(attrs.isEmpty());
+    }
+
+    @Test
+    public void givenUsersWithSameUsername_whenFiltering_thenEachKeepsTheirOwnAttributes() throws Exception {
+        // Given
+        UserInfoLookup lookup = mock(UserInfoLookup.class);
+        when(lookup.lookup("a")).thenReturn(UserInfo.builder().attributes(Map.of("clearance", "TS")).build());
+        when(lookup.lookup("b")).thenReturn(UserInfo.builder().attributes(Map.of("clearance", "O")).build());
+        when(lookup.lookup("c")).thenThrow(new UserInfoLookupException("failed"));
+        UserInfoFilter filter = new UserInfoFilter(lookup);
+
+        // When
+        List<HttpServletRequest> requests = new ArrayList<>();
+        for (String token : List.of("a", "b", "c")) {
+            HttpServletRequest request = mockRequest("sam");
+            when(request.getAttribute(JwtServletConstants.REQUEST_ATTRIBUTE_RAW_JWT)).thenReturn(token);
+            filter.doFilter(request, mock(HttpServletResponse.class), mock(FilterChain.class));
+            requests.add(request);
+        }
+
+        // Then
+        verifyAttributes(findAttributes(requests.get(0)), Map.of("clearance", "TS"));
+        verifyAttributes(findAttributes(requests.get(1)), Map.of("clearance", "O"));
+        Assertions.assertTrue(findAttributes(requests.get(2)).isEmpty());
+        Assertions.assertNull(new AttributesStoreAuthServer(null).attributes("sam"));
     }
 
     @Test
@@ -228,5 +265,56 @@ public class TestUserInfoFilter {
         // When and Then
         UserInfoFilter filter = new UserInfoFilter(lookup);
         filter.destroy();
+    }
+
+    @Test
+    public void givenDatasetAtRoot_whenMatchingPaths_thenAllPathsMatch() {
+        Assertions.assertTrue(UserInfoFilter.isFor("/", "/"));
+        Assertions.assertTrue(UserInfoFilter.isFor("/query", "/"));
+        Assertions.assertTrue(UserInfoFilter.isFor("/a/b", "/"));
+    }
+
+    @Test
+    public void givenNamedDataset_whenMatchingPaths_thenOnlyItsPathsMatch() {
+        Assertions.assertTrue(UserInfoFilter.isFor("/ds", "/ds"));
+        Assertions.assertTrue(UserInfoFilter.isFor("/ds/query", "/ds"));
+        Assertions.assertFalse(UserInfoFilter.isFor("/ds2/query", "/ds"));
+        Assertions.assertFalse(UserInfoFilter.isFor("/other", "/ds"));
+    }
+
+    @Test
+    public void givenWrappedAbacDataset_whenFindingAttributesStore_thenFound() {
+        // Given
+        AttributesStoreLocal local = new AttributesStoreLocal();
+        DatasetGraph abac = ABAC.authzDataset(DatasetGraphFactory.createTxnMem(), null,
+                                              Labels.createLabelsStoreMem(), Label.fromText("!"), local);
+        DatasetGraph wrapped = new DatasetGraphWrapper(new DatasetGraphWrapper(abac));
+
+        // When and Then
+        Assertions.assertSame(local, UserInfoFilter.attributesStore(abac).orElseThrow());
+        Assertions.assertSame(local, UserInfoFilter.attributesStore(wrapped).orElseThrow());
+    }
+
+    @Test
+    public void givenNonAbacDataset_whenFindingAttributesStore_thenEmpty() {
+        DatasetGraph plain = DatasetGraphFactory.createTxnMem();
+        Assertions.assertTrue(UserInfoFilter.attributesStore(plain).isEmpty());
+        Assertions.assertTrue(UserInfoFilter.attributesStore(new DatasetGraphWrapper(plain)).isEmpty());
+        Assertions.assertTrue(UserInfoFilter.attributesStore(null).isEmpty());
+    }
+
+    @Test
+    public void givenAttributeStores_whenCheckingForAuthServer_thenCachedAuthServerStoresRecognised() {
+        AttributesStoreAuthServer authServer = new AttributesStoreAuthServer(null);
+        AttributesStoreLocal local = new AttributesStoreLocal();
+        Duration ttl = Duration.ofMinutes(1);
+
+        Assertions.assertTrue(UserInfoFilter.isAuthServer(authServer));
+        Assertions.assertTrue(UserInfoFilter.isAuthServer(new AttributeStoreCache(authServer, ttl, ttl)));
+        Assertions.assertTrue(UserInfoFilter.isAuthServer(
+                new AttributeStoreCache(new AttributeStoreCache(authServer, ttl, ttl), ttl, ttl)));
+        Assertions.assertFalse(UserInfoFilter.isAuthServer(local));
+        Assertions.assertFalse(UserInfoFilter.isAuthServer(new AttributeStoreCache(local, ttl, ttl)));
+        Assertions.assertFalse(UserInfoFilter.isAuthServer(null));
     }
 }

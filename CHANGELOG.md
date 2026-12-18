@@ -2,6 +2,9 @@
 
 ## 1.2.10 (Unreleased as yet)
 
+- Security fix: users who share a username no longer affect each other's access. User attributes obtained from the Auth
+  Server were held by username, which isn't unique, so simultaneous requests by such users could be answered with each
+  other's attributes. They are now held per token
 - The Graph Helm chart now supplies an explicit Fuseki CORS configuration exposing `Retry-After` to browser clients.
 - the security labels query endpoint (`/$/labels/{datasetName}`) now requires the `ADMIN_SYSTEM`
   role, in line with the compaction and backup endpoints. It returns raw security labels without ABAC filtering, so
