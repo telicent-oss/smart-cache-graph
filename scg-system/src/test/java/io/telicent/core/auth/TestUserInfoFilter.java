@@ -14,8 +14,10 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -41,9 +43,10 @@ public class TestUserInfoFilter {
         return request;
     }
 
-    private static AttributeValueSet findAttributes(String username) {
-        AttributesStoreAuthServer attrStore = new AttributesStoreAuthServer(null);
-        return attrStore.attributes(username);
+    private static AttributeValueSet findAttributes(HttpServletRequest request) {
+        ArgumentCaptor<AttributeValueSet> attributes = ArgumentCaptor.forClass(AttributeValueSet.class);
+        verify(request).setAttribute(eq(AttributesStoreAuthServer.ATTR_ABAC_ATTRIBUTES), attributes.capture());
+        return attributes.getValue();
     }
 
     private static HttpServletRequest applyFilter(UserInfoLookup lookup, String username) throws IOException,
@@ -70,10 +73,10 @@ public class TestUserInfoFilter {
         UserInfoLookup lookup = mockLookup(info);
 
         // When
-        applyFilter(lookup, "test");
+        HttpServletRequest request = applyFilter(lookup, "test");
 
         // Then
-        AttributeValueSet attrs = findAttributes("test");
+        AttributeValueSet attrs = findAttributes(request);
         Assertions.assertNotNull(attrs);
         Assertions.assertTrue(attrs.isEmpty());
     }
@@ -121,10 +124,10 @@ public class TestUserInfoFilter {
         UserInfoLookup lookup = mockLookup(info);
 
         // When
-        applyFilter(lookup, "tester");
+        HttpServletRequest request = applyFilter(lookup, "tester");
 
         // Then
-        AttributeValueSet attrs = findAttributes("tester");
+        AttributeValueSet attrs = findAttributes(request);
         Assertions.assertNotNull(attrs);
         Assertions.assertFalse(attrs.isEmpty());
         verifyAttributes(attrs, attributes);
@@ -141,10 +144,10 @@ public class TestUserInfoFilter {
         UserInfoLookup lookup = mockLookup(info);
 
         // When
-        applyFilter(lookup, "tester");
+        HttpServletRequest request = applyFilter(lookup, "tester");
 
         // Then
-        AttributeValueSet attrs = findAttributes("tester");
+        AttributeValueSet attrs = findAttributes(request);
         Assertions.assertNotNull(attrs);
         Assertions.assertFalse(attrs.isEmpty());
         verifyAttributes(attrs, attributes);
@@ -159,10 +162,10 @@ public class TestUserInfoFilter {
         UserInfoLookup lookup = mockLookup(info);
 
         // When
-        applyFilter(lookup, "tester");
+        HttpServletRequest request = applyFilter(lookup, "tester");
 
         // Then
-        AttributeValueSet attrs = findAttributes("tester");
+        AttributeValueSet attrs = findAttributes(request);
         Assertions.assertNotNull(attrs);
         Assertions.assertTrue(attrs.isEmpty());
         verifyMissingAttributes(attrs, "ignored");
@@ -179,10 +182,10 @@ public class TestUserInfoFilter {
         UserInfoLookup lookup = mockLookup(info);
 
         // When
-        applyFilter(lookup, "tester");
+        HttpServletRequest request = applyFilter(lookup, "tester");
 
         // Then
-        AttributeValueSet attrs = findAttributes("tester");
+        AttributeValueSet attrs = findAttributes(request);
         Assertions.assertNotNull(attrs);
         Assertions.assertFalse(attrs.isEmpty());
         Map<String, Object> expected =
@@ -200,11 +203,38 @@ public class TestUserInfoFilter {
         when(lookup.lookup(any())).thenThrow(new UserInfoLookupException("failed"));
 
         // When
-        applyFilter(lookup, "test");
+        HttpServletRequest request = applyFilter(lookup, "test");
 
         // Then
-        AttributeValueSet attrs = findAttributes("test");
+        AttributeValueSet attrs = findAttributes(request);
         Assertions.assertTrue(attrs.isEmpty());
+    }
+
+    @Test
+    public void givenUsersWithSameUsername_whenFiltering_thenEachKeepsTheirOwnAttributes() throws Exception {
+        // Given
+        UserInfoLookup lookup = mock(UserInfoLookup.class);
+        when(lookup.lookup("a")).thenReturn(UserInfo.builder().attributes(Map.of("clearance", "TS")).build());
+        when(lookup.lookup("b")).thenReturn(UserInfo.builder().attributes(Map.of("clearance", "O")).build());
+        when(lookup.lookup("c")).thenThrow(new UserInfoLookupException("failed"));
+        UserInfoFilter filter = new UserInfoFilter(lookup);
+
+        // When
+        List<HttpServletRequest> requests = new ArrayList<>();
+        for (String token : List.of("a", "b", "c")) {
+            HttpServletRequest request = mockRequest("sam");
+            when(request.getAttribute(JwtServletConstants.REQUEST_ATTRIBUTE_RAW_JWT)).thenReturn(token);
+            filter.doFilter(request, mock(HttpServletResponse.class), mock(FilterChain.class));
+            requests.add(request);
+        }
+
+        // Then
+        verifyAttributes(findAttributes(requests.get(0)), Map.of("clearance", "TS"));
+        verifyAttributes(findAttributes(requests.get(1)), Map.of("clearance", "O"));
+        Assertions.assertTrue(findAttributes(requests.get(2)).isEmpty());
+        for (HttpServletRequest request : requests) {
+            verify(request).setAttribute(UserInfoFilter.ATTR_ABAC_USERNAME, "sam");
+        }
     }
 
     @Test
@@ -229,4 +259,5 @@ public class TestUserInfoFilter {
         UserInfoFilter filter = new UserInfoFilter(lookup);
         filter.destroy();
     }
+
 }

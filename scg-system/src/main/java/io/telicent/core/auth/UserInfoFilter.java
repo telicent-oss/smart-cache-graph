@@ -25,7 +25,7 @@ final class UserInfoFilter implements Filter {
     private static final Logger LOGGER = LoggerFactory.getLogger(UserInfoFilter.class);
 
     /**
-     * Request attribute key under which this filter stores the resolved username.
+     * Request attribute key under which this filter stores what RDF ABAC should look up the user's attributes by.
      * Compatibility note - ATTR_ABAC_USERNAME has been copied from the UserInfoEnrichmentFilter on RDF ABAC to avoid a direct
      * dependency on RDF ABAC here. A better solution needs to be found for this.
      */
@@ -48,13 +48,9 @@ final class UserInfoFilter implements Filter {
         // If this is an authenticated request then augment it with User Info (if available)
         String jwt = (String) request.getAttribute(JwtServletConstants.REQUEST_ATTRIBUTE_RAW_JWT);
         if (StringUtils.isNotBlank(jwt)) {
-            // Also deal with the RDF-ABAC integration here, need to set the user so that the RDF-ABAC layer has the
-            // username, and user info, if available
-            // This is kinda clumsy but for now we're stuck with the API that RDF-ABAC gives us so have to jump through
-            // some hoops to make things work properly without creating circular dependencies between Smart Caches Core
-            // and RDF-ABAC
             HttpServletRequest httpRequest = (HttpServletRequest) request;
-            AttributesStoreAuthServer.addIdAndUserName(jwt, httpRequest.getRemoteUser());
+            // Local stores still resolve attributes by username. Auth Server stores (including cached ones)
+            // consume the attributes attached to this request by RDF-ABAC 4.2.8.
             request.setAttribute(ATTR_ABAC_USERNAME, httpRequest.getRemoteUser());
 
             try {
@@ -62,15 +58,13 @@ final class UserInfoFilter implements Filter {
                 // available later
                 UserInfo userInfo = this.userInfoLookup.lookup(jwt);
                 request.setAttribute(UserInfo.class.getCanonicalName(), userInfo);
-                AttributesStoreAuthServer.addUserNameAndAttributes(httpRequest.getRemoteUser(),
-                        toAttributeValueSet(userInfo.getAttributes()));
+                request.setAttribute(AttributesStoreAuthServer.ATTR_ABAC_ATTRIBUTES,
+                                     toAttributeValueSet(userInfo.getAttributes()));
             } catch (UserInfoLookupException e) {
                 LOGGER.warn("Failed to obtain User Info", e);
 
-                // In the error path forcibly reset the cached attributes to the empty set as otherwise users could get
-                // attributes they no longer have
-                AttributesStoreAuthServer.addUserNameAndAttributes(httpRequest.getRemoteUser(),
-                        AttributeValueSet.EMPTY);
+                // An explicit empty set prevents RDF-ABAC falling back to cached attributes after lookup failure.
+                request.setAttribute(AttributesStoreAuthServer.ATTR_ABAC_ATTRIBUTES, AttributeValueSet.EMPTY);
             }
         }
 
