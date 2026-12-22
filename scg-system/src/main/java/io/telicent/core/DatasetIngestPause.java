@@ -160,6 +160,15 @@ public final class DatasetIngestPause {
      * have already been resumed
      */
     public Handle pause(String datasetName, Duration timeout) {
+        return pause(datasetName, timeout, true);
+    }
+
+    /** A quarantined restore must retain its pause even when the next pause attempt fails or times out. */
+    public Handle pauseKeepingStopped(String datasetName, Duration timeout) {
+        return pause(datasetName, timeout, false);
+    }
+
+    private Handle pause(String datasetName, Duration timeout, boolean resumeOnFailure) {
         List<String> connectors = connectorsFor(datasetName);
         List<String> paused = new ArrayList<>();
         try {
@@ -172,14 +181,18 @@ public final class DatasetIngestPause {
             for (String connector : connectors) {
                 Duration remaining = Duration.ofNanos(Math.max(0, deadline - System.nanoTime()));
                 if (!waitForPause.test(connector, remaining)) {
-                    LOG.warn("Kafka ingest {} for dataset {} did not reach a safe pause point within {}; resuming",
+                    LOG.warn("Kafka ingest {} for dataset {} did not reach a safe pause point within {}",
                              connector, datasetName, timeout);
-                    resumeAll(paused, resume);
+                    if (resumeOnFailure) {
+                        resumeAll(paused, resume);
+                    }
                     return new Handle(Outcome.TIMED_OUT, connectors, resume);
                 }
             }
         } catch (RuntimeException e) {
-            resumeAll(paused, resume);
+            if (resumeOnFailure) {
+                resumeAll(paused, resume);
+            }
             throw e;
         }
         LOG.info("Kafka ingest for dataset {} is paused ({})", datasetName, String.join(", ", connectors));
