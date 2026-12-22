@@ -268,6 +268,24 @@ public class TestDatasetAvailabilityFilter {
     }
 
     @Test
+    void givenAbandonedRestoreLoad_whenStarting_thenItIsDeletedAndTheDatasetServed()
+            throws IOException, InterruptedException {
+        java.nio.file.Path container = java.nio.file.Files.createTempDirectory("availability-filter-restore-load");
+        DatasetGraphSwitchable dsg =
+                (DatasetGraphSwitchable) org.apache.jena.tdb2.DatabaseMgr.connectDatasetGraph(container.toString());
+        // Models a restore whose process was killed while it was loading
+        java.nio.file.Path abandoned = container.resolve(TDB2Restore.TEMPORARY_PREFIX + "12345");
+        java.nio.file.Files.createDirectories(abandoned);
+        java.nio.file.Files.writeString(abandoned.resolve("nodes.dat"), "partial", StandardCharsets.UTF_8);
+
+        startServer(dsg);
+
+        assertFalse(java.nio.file.Files.exists(abandoned));
+        assertTrue(java.nio.file.Files.isDirectory(container.resolve("Data-0001")));
+        assertEquals(200, send("GET", "ds/query?query=" + q("SELECT * { ?s ?p ?o }"), null, null));
+    }
+
+    @Test
     void givenROCompaction_whenReading_thenRequestsAreServed() throws IOException, InterruptedException {
         // A real TDB2 dataset, so requests that get through the filter are actually answered
         startServer((DatasetGraphSwitchable) org.apache.jena.tdb2.DatabaseMgr.connectDatasetGraph(

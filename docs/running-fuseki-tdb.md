@@ -88,6 +88,131 @@ Before a restore takes its rollback point backup, it briefly claims each dataset
 the dataset can be restored. This pre-restore check rejects no requests, but other maintenance, such as
 compaction, can't start on the dataset while it runs.
 
+### Restore storage generations
+
+TDB2 restores bulk-load the backup's gzipped N-Quads into a fresh directory beside the live
+storage generation. The live store is never cleared. Jena's synchronous bulk loader defers secondary
+index construction while ensuring index-write failures propagate to the restore thread; a failed load
+cannot publish a partially indexed generation. Loading cost therefore depends on the backup,
+without deleting the live store's quads or retaining copy-on-write deletion pages.
+
+After loading finishes, restore uses the same exclusive switch window as RO Compaction. It
+restores the registered modules (including Kafka offsets and security labels), publishes the new
+`Data-NNNN` generation only if they all succeed, then closes and deletes the old generation. If the
+old generation can't be fully deleted, the restore still succeeds: a warning names the directory, which
+TDB2 no longer selects and which can be removed while the server is stopped. The restored generation
+keeps the dataset's existing prefixes, as the old in-place restore did, because backups (N-Quads) carry
+none.
+
+If Graph can't record a restore's outcome in its `.restore-status` marker, for example because the disk
+is unavailable, that dataset's result reports failure and says why, and the other datasets in the
+request are still restored. Graph errs towards withholding: a restore that went on to change data
+stays withheld, even if the restored data is already live, until a successful restore.
+If a generation is renamed but cannot be opened, the dataset remains quarantined. A retry uses a
+number above every existing generation, preserving the failed publication and ensuring the
+successful retry is selected on restart, without requiring a restart before retrying.
+Kafka ingest remains paused and dataset requests receive HTTP `503` throughout the restore.
+Non-TDB2 datasets, and in-memory TDB2 datasets (`--mem--`), retain the transactional restore path.
+On that path a failed module doesn't stop the restore, as before. The exception is a module that failed
+after starting irreversible work, such as resetting some Kafka connectors' offsets and not others, on a
+dataset Graph keeps a restore marker for: a TDB2 dataset, in-memory ones included. Then nothing more is
+replaced, the restore fails, and the dataset is withheld until a successful retry. A dataset that isn't
+TDB2 at all has no restore marker, so nothing records partial work: its restore carries on past such a
+failure and can still report success, as it did before.
+
+A failed load discards its temporary directory and leaves the live stores unchanged. A process
+killed during loading also leaves the original generation selected on restart. Its `restore-load-*`
+directory is never selected by TDB2, and Graph deletes it at the next start-up, before the dataset is
+served, logging each one it removes. A directory that can't be deleted is logged and left for the next
+start-up; it can also be removed by hand while the server is stopped. Don't delete the `.restore-status`
+file beside them: it is the restore marker that withholds a dataset after an interrupted restore.
+Once restore starts replacing labels or publishing the generation, the durable restore marker
+covers interruption: an incomplete restore withholds the dataset until a successful retry.
+
+Kafka restore validates all connector state files before resetting any offsets. It also requires each
+connector to be running: Fuseki Kafka can only reset a running connector's offsets, so a connector with
+no running driver fails the restore before any offsets are reset, and the old data keeps serving.
+Restore also checks that each source has initialized through an unpaused poll. A source
+paused before its first poll is rejected without changing any offsets or quarantining an otherwise
+consistent dataset. The failed restore resumes ingest, allowing initialization; retry once ingest
+has started. A dataset already quarantined keeps its pause and quarantine.
+Immediately before resets begin, it records that irreversible work has started. If a reset then fails, the dataset stays
+quarantined, the old generation is retained, and ingest stays paused. RO Compaction of a withheld
+dataset is still allowed, for example to free space for the retry, but leaves its ingest paused. A successful restore retry
+resets all offsets, publishes the restored generation, removes quarantine, and resumes ingest.
+The public retry precheck preserves an existing quarantine pause through disk checks and the
+rollback point backup; an aborted or timed-out retry cannot resume that ingest.
+
+Kafka resets are acknowledged by the source's polling thread before the new generation can be
+published. A late failure, interruption, or timeout keeps the old generation quarantined and ingest
+paused. `KAFKA_RESTORE_RESET_TIMEOUT` sets the positive ISO-8601 timeout (default `PT30S`). The
+pinned Kafka libraries expose no public completion API, so a compatibility bridge checks their
+reset state; if that state is incompatible after a library upgrade, restore refuses before requesting
+any offsets. Enqueueing shares the polling thread's reset lock, preventing acknowledgement of a
+partially enqueued request. The bridge's tests drive the real Kafka source's reset logic, but stand in for its
+read policy and Kafka consumer.
+
+A reset only moves the Kafka consumer, while a connector that syncs from its state file restarts from
+the offsets saved there. So once every reset has been applied, restore also saves the backup's offsets
+to each connector's offset store and writes its state file. A restart before the first post-restore
+commit then resumes from the backup's offsets, not the newer pre-restore ones. For each restored
+partition, it also removes offsets saved under any other consumer group: restoring a backup takes the
+highest offset for a partition across every group in the state file, so a leftover higher offset from
+an earlier group would otherwise override this rewind the next time that backup is restored. If the offsets can't be
+saved, the Kafka module fails after its resets, so the dataset stays withheld with ingest paused until a
+successful retry. A restore also needs each connector's source to have an offset store; Fuseki Kafka
+always provides one. The offsets committed to the Kafka consumer group itself are not changed.
+
+Restore markers are written to a temporary file, flushed, atomically replaced, and their directory
+synced before irreversible work starts. A failed write propagates and preserves the previous record.
+Failure-finalization keeps quarantine in memory even if disk remains unavailable. Unreadable or
+malformed markers also withhold the dataset on restart; they are never treated as missing markers.
+The marker filesystem must support atomic replacement and directory syncing.
+
+Restore checks usable disk space before taking its rollback point backup, on the filesystem
+containing the TDB2 container and on the one containing the backup directory, then checks the
+TDB2 container's filesystem again immediately before loading the new generation. If
+space is insufficient or cannot be measured, the restore reports failure without changing the live
+stores or writing an incomplete-restore marker. A failure at the first check takes no rollback
+point; the second check accounts for space consumed by that backup or earlier dataset restores.
+Non-TDB2 restores are exempt.
+
+The estimate allows the larger of the current live generation's file sizes and **200 MiB plus
+2 times the uncompressed N-Quads size**, adds the labels backup's file sizes, then adds **10%**
+headroom for bulk indexing and other working space. The live generation is a floor, not a cap:
+a backup larger than the live data raises the estimate. Existing store and backup files already
+consume disk space, so their occupied space is not subtracted from free space again.
+
+The first check also allows for the rollback point backup. That backup holds each dataset's live
+data as gzipped N-Quads, plus its labels. It is estimated from the backup being restored: that
+backup's compressed size and labels file sizes are both scaled up by the live quad count divided by
+the backup's quad count, with neither scaled below its original size. This counts both data and
+labels ingested since the backup. If the backup has no quads, the RDF allowance is 64 bytes per live
+quad; if it has labels files, their existing size plus 128 bytes per live quad is allowed instead of
+multiplying their fixed empty-store overhead by the live quad count. The rollback point is
+then zipped beside its files, and the zip may be encrypted beside that, so the peak is **2 times** the
+estimate (**3 times** with encryption and `BACKUP_DELETE_GENERATED_FILES=false`), plus **10%**
+headroom. That peak must fit on the backup directory's filesystem. When the backup directory is on
+the same filesystem as the TDB2 container, it is also added to the dataset's own requirement, since
+the rollback point is written there first and kept.
+
+The gzip stream is read once, without writing an expanded copy, to measure its complete
+uncompressed size (including concatenated gzip members and backups over 4 GiB) and count its
+quads. Each dataset's live quads are counted in a read transaction, which doesn't block ingest.
+Both add a pass over the data before restore, but cost less than the rollback point backup
+itself; the restore estimate is reused for the second check.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `RESTORE_DISK_SPACE_CHECK` | `true` | Set explicitly to `false` to bypass both checks |
+| `RESTORE_DISK_SPACE_FACTOR` | `2.0` | Estimated generation bytes per byte of uncompressed N-Quads, plus the 200 MiB base; must be finite and at least 1 |
+
+Invalid settings reject the restore. The estimate is deliberately conservative and can be tuned
+for the dataset's observed storage ratio. It is not a space reservation or a guaranteed upper
+bound; other processes can consume disk after a check. The checks cover the TDB2 container's
+filesystem and the backup directory's; labels placed on another filesystem need their own
+capacity. Non-TDB2 datasets in the same restore aren't included in the rollback point estimate.
+
 ### RO Compaction
 
 RO means read-only: queries remain available while the compacted copy is built, and writes and

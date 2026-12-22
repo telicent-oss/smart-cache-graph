@@ -102,6 +102,8 @@ public class FMod_DatasetAvailabilityFilter implements FusekiModule {
         this.servicesByPath = Map.copyOf(services);
         // Before anything is served, find out whether any of these datasets was left part way through a restore
         datasets.forEach((name, dsg) -> RestoreMarkerStore.recover(dsg, name));
+        // Nor is any restore running yet, so a restore load directory left here was abandoned by one that was killed
+        datasets.forEach((name, dsg) -> TDB2Restore.discardAbandoned(dsg, name));
     }
 
     static Optional<String> datasetNameForPath(String requestUri, Set<String> datasetNames) {

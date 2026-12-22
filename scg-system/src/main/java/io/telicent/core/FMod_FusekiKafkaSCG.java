@@ -46,9 +46,13 @@ import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.kafka.common.utils.Bytes;
 
 import java.io.File;
+import java.time.Duration;
+import java.util.function.BiFunction;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import static io.telicent.backup.services.DatasetBackupService.sanitiseName;
 import static io.telicent.backup.utils.JsonFileUtils.OBJECT_MAPPER;
@@ -217,15 +221,102 @@ public class FMod_FusekiKafkaSCG extends FMod_FusekiKafka {
         resultNode.set(dataset, nodeList);
     }
 
+    /**
+     * Restores the Kafka offsets of every connector writing to the dataset
+     * <p>
+     * The module's own {@code success} is true only if every connector's offsets were restored (and so is true when
+     * the dataset has no connectors). A TDB2 restore checks it before publishing the restored data, so it must be
+     * set: data must not go live with Kafka offsets that were not reset to the backup's.
+     * </p>
+     */
     public void restoreKafka(DataAccessPoint dataAccessPoint, String path, ObjectNode resultNode) {
         String dataset = dataAccessPoint.getName();
         List<KConnectorDesc> kafkaConnectionList = obtainKafkaConnection(dataset, dataAccessPoint.getDataService());
         ArrayNode nodeList = OBJECT_MAPPER.createArrayNode();
-        for (KConnectorDesc conn : kafkaConnectionList) {
-            nodeList.add(restoreKafkaConnection(conn, dataset, path));
-        }
         resultNode.set(dataset, nodeList);
+        List<KafkaRestore> prepared = new ArrayList<>();
+        String failure = prepareAll(kafkaConnectionList, dataset, path, nodeList, prepared);
+        if (failure != null) {
+            resultNode.put(SUCCESS, false);
+            resultNode.put("reason", failure);
+            return;
+        }
+        final Duration timeout;
+        try {
+            timeout = resetTimeout();
+        } catch (RuntimeException ex) {
+            resultNode.put(SUCCESS, false);
+            resultNode.put("reason", ex.getMessage());
+            return;
+        }
+        if (!prepared.isEmpty()) {
+            // Once a reset begins, neither aborting the RDF transaction nor discarding its new generation undoes it.
+            // A later failure (or crash) must quarantine the dataset rather than resume ingest over old data.
+            DatasetMaintenanceRegistry.getManagedDataset(dataAccessPoint.getDataService().getDataset())
+                    .ifPresent(target -> RestoreMarkerStore.moduleStarted(target, "kafka"));
+        }
+        for (KafkaRestore restore : prepared) {
+            try {
+                restore.reset().apply(timeout);
+                restore.result().put(SUCCESS, true);
+                restore.result().remove("reason");
+            } catch (RuntimeException ex) {
+                restore.result().put("reason", ex.getMessage());
+                resultNode.put(SUCCESS, false);
+                resultNode.put("reason", ex.getMessage());
+                return;
+            }
+        }
+        resultNode.put(SUCCESS, true);
     }
+
+    /**
+     * Reads and validates every connector's saved state before the first irreversible reset, so that a missing or
+     * corrupt file for a later connector leaves all earlier connectors at their original offsets
+     *
+     * @return {@code null} if every connector was prepared, otherwise the first failure
+     */
+    private String prepareAll(List<KConnectorDesc> connectors, String dataset, String path, ArrayNode nodeList,
+                              List<KafkaRestore> prepared) {
+        String failure = null;
+        for (KConnectorDesc conn : connectors) {
+            ObjectNode node = OBJECT_MAPPER.createObjectNode();
+            node.put(SUCCESS, false);
+            node.put("reason", "Offsets were not applied because Kafka restore did not complete");
+            nodeList.add(node);
+            try {
+                prepared.add(prepareKafkaConnection(conn, dataset, path, node));
+            } catch (RuntimeException ex) {
+                node.put("reason", ex.getMessage());
+                if (failure == null) {
+                    failure = ex.getMessage() != null ? ex.getMessage() : "Unable to validate Kafka restore states";
+                }
+            }
+        }
+        return failure;
+    }
+
+    /** Longest a reset timeout can be, as a deadline is measured in nanoseconds */
+    private static final Duration MAX_RESET_TIMEOUT = Duration.ofNanos(Long.MAX_VALUE);
+
+    private static Duration resetTimeout() {
+        Duration timeout = Duration.parse(Configurator.get("KAFKA_RESTORE_RESET_TIMEOUT", value -> value, "PT30S"));
+        if (timeout.isNegative() || timeout.isZero()) {
+            throw new IllegalArgumentException("KAFKA_RESTORE_RESET_TIMEOUT must be positive");
+        }
+        if (timeout.compareTo(MAX_RESET_TIMEOUT) > 0) {
+            throw new IllegalArgumentException("KAFKA_RESTORE_RESET_TIMEOUT must be at most " + MAX_RESET_TIMEOUT);
+        }
+        return timeout;
+    }
+
+    private record KafkaRestore(ObjectNode result, KafkaOffsetRestore.Prepared reset) { }
+
+    /** Test seam; production prepares a completion-aware reset without mutating the source. */
+    public static final BiFunction<KConnectorDesc, FusekiOffsetStore, KafkaOffsetRestore.Prepared> COMPLETION_AWARE_RESET =
+            (connector, offsets) -> KafkaOffsetRestore.prepare(connector.getDatasetName(), offsets);
+    public static BiFunction<KConnectorDesc, FusekiOffsetStore, KafkaOffsetRestore.Prepared> prepareOffsetReset =
+            COMPLETION_AWARE_RESET;
 
     /**
      * Finds the Kafka connectors writing to a dataset, either directly or via one of its endpoints
@@ -268,8 +359,40 @@ public class FMod_FusekiKafkaSCG extends FMod_FusekiKafka {
         return resultNode;
     }
 
-    private ObjectNode restoreKafkaConnection(KConnectorDesc conn, String dataset, String path) {
-        ObjectNode resultNode = OBJECT_MAPPER.createObjectNode();
+    /**
+     * Whether Fuseki Kafka has a running driver for a connector, keyed by the connector's dataset name
+     * <p>
+     * Public only so that tests, which register connectors without starting them, can stand in for running ones.
+     * Production code must leave it as {@link #hasActiveDriver(String)}.
+     * </p>
+     */
+    public static final AtomicReference<Predicate<String>> ACTIVE_DRIVER =
+            new AtomicReference<>(FMod_FusekiKafkaSCG::hasActiveDriver);
+
+    /**
+     * Reports whether {@link FKS#restoreOffsetForDataset(String, FusekiOffsetStore)} would actually reset anything
+     * <p>
+     * That method only logs a warning and returns when it has no running driver for the name it is given, so calling it
+     * cannot by itself tell a restore that its offsets were reset. Fuseki Kafka offers no public way to ask, so this
+     * reads the same private driver map it does. If that can no longer be read (Fuseki Kafka changed), this fails
+     * rather than assume the offsets will be reset. Better: have Fuseki Kafka throw instead, then drop this check.
+     * </p>
+     *
+     * @param connectorDataset Connector's dataset name, as passed to {@code restoreOffsetForDataset}
+     * @return Whether at least one driver is running for it
+     * @throws IllegalStateException If Fuseki Kafka's drivers cannot be inspected
+     */
+    public static boolean hasActiveDriver(String connectorDataset) {
+        try {
+            return !KafkaOffsetRestore.runningDrivers(connectorDataset).isEmpty();
+        } catch (RuntimeException ex) {
+            throw new IllegalStateException("Cannot tell whether Kafka connector " + connectorDataset
+                    + " is running, so its offsets cannot be restored safely: " + ex.getMessage(), ex);
+        }
+    }
+
+    private KafkaRestore prepareKafkaConnection(KConnectorDesc conn, String dataset, String path,
+                                                ObjectNode resultNode) {
         String sanitizedDataset = fixupName(sanitiseName(conn.getDatasetName()));
         resultNode.put("name", sanitizedDataset);
         String filename = path + "/" + sanitizedDataset + ".json";
@@ -279,16 +402,22 @@ public class FMod_FusekiKafkaSCG extends FMod_FusekiKafka {
                     "Unable to restore Kafka for dataset (%s) as restore file (%s) not suitable.",
                     dataset, filename);
             LOG.warn("Unable to restore Kafka for dataset {} as restore file {} not suitable.", dataset, filename);
-            resultNode.put(SUCCESS, false);
-            resultNode.put("reason", errorMessage);
-            return resultNode;
+            throw new IllegalArgumentException(errorMessage);
+        }
+        if (!ACTIVE_DRIVER.get().test(conn.getDatasetName())) {
+            // Fuseki Kafka would log a warning and reset nothing, and the restore would publish the backup's data
+            // with the current offsets: refuse before any connector's offsets are reset
+            String errorMessage = String.format(
+                    "Unable to restore Kafka for dataset (%s): connector %s has no running driver, so its offsets "
+                            + "would not be reset", dataset, conn.getDatasetName());
+            LOG.warn(errorMessage);
+            throw new IllegalStateException(errorMessage);
         }
         FusekiOffsetStore offsetStore = FusekiOffsetStore.builder()
                                                          .datasetName(dataset)
                                                          .consumerGroup(conn.getConsumerGroupId())
                                                          .stateFile(offsetStoreFile)
                                                          .build();
-        FKS.restoreOffsetForDataset(conn.getDatasetName(), offsetStore);
         // Convert offsets for result appropriately, there could be many offsets depending on the topic(s) and
         // partitions(s)
         ObjectNode offsets = OBJECT_MAPPER.createObjectNode();
@@ -298,7 +427,6 @@ public class FMod_FusekiKafkaSCG extends FMod_FusekiKafka {
             }
         }
         resultNode.set("offsets", offsets);
-        resultNode.put(SUCCESS, true);
-        return resultNode;
+        return new KafkaRestore(resultNode, prepareOffsetReset.apply(conn, offsetStore));
     }
 }

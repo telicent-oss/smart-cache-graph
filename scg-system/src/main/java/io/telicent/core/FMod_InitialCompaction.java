@@ -454,8 +454,15 @@ public class FMod_InitialCompaction implements FusekiAutoModule {
             LOG.info("[Compaction] Ignoring for {} due to another maintenance operation already being in progress", name);
             return CompactionStatus.SKIPPED_MAINTENANCE_IN_PROGRESS;
         }
-        try (DatasetIngestPause.Handle ingest = ingestPause.pause(name, configuredDuration(
-                COMPACTION_INGEST_PAUSE_TIMEOUT, Duration.ofMinutes(2)))) {
+        // An incomplete restore withholds the dataset and keeps its ingest paused, possibly with its Kafka offsets
+        // already rewound to the backup's. Compacting it is still allowed (it can free the space a retry needs), but
+        // it must not resume that ingest when it finishes, however it finishes.
+        final boolean withheld = RestoreMarkerStore.quarantine(dsg).isPresent();
+        final Duration pauseTimeout = configuredDuration(COMPACTION_INGEST_PAUSE_TIMEOUT, Duration.ofMinutes(2));
+        DatasetIngestPause.Handle ingest = null;
+        try {
+            ingest = withheld ? ingestPause.pauseKeepingStopped(name, pauseTimeout)
+                              : ingestPause.pause(name, pauseTimeout);
             if (!ingest.isIngestStopped()) {
                 LOG.warn("[Compaction] Ignoring for {} as Kafka ingest could not be paused", name);
                 return CompactionStatus.SKIPPED_LOCK_CONTENTION;
@@ -475,7 +482,18 @@ public class FMod_InitialCompaction implements FusekiAutoModule {
             LOG.warn("[Compaction] Abandoned RO Compaction of {}: {}", name, e.getMessage());
             return CompactionStatus.SKIPPED_LOCK_CONTENTION;
         } finally {
-            DatasetMaintenanceRegistry.end(maintenance.get());
+            try {
+                if (ingest != null) {
+                    if (withheld) {
+                        LOG.info("[Compaction] Keeping Kafka ingest paused for {}: an incomplete restore withholds it "
+                                         + "until a successful restore", name);
+                    } else {
+                        ingest.close();
+                    }
+                }
+            } finally {
+                DatasetMaintenanceRegistry.end(maintenance.get());
+            }
         }
     }
 

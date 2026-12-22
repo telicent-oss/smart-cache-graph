@@ -119,6 +119,28 @@ public class TestDatasetIngestPause {
     }
 
     @Test
+    void quarantinedPauseTimeoutNeverResumesProjectors() {
+        var pauser = pauser(List.of("/knowledge/upload"), Set.of("/knowledge/upload"));
+        var handle = pauser.pauseKeepingStopped("/knowledge", Duration.ofMillis(10));
+        assertFalse(handle.isIngestStopped());
+        handle.close();
+        assertEquals(List.of("pause /knowledge", "pause /knowledge/upload"), calls);
+    }
+
+    @Test
+    void quarantinedPauseExceptionNeverResumesProjectors() {
+        var pauser = new DatasetIngestPause(() -> List.of("/knowledge/upload"), name -> {
+            calls.add("pause " + name);
+            if (name.endsWith("upload")) {
+                throw new IllegalStateException("pause failed");
+            }
+        }, name -> calls.add("resume " + name), (name, timeout) -> true);
+        assertThrows(IllegalStateException.class,
+                () -> pauser.pauseKeepingStopped("/knowledge", Duration.ofMillis(10)));
+        assertEquals(List.of("pause /knowledge", "pause /knowledge/upload"), calls);
+    }
+
+    @Test
     void givenRealRegistry_whenFindingConnectors_thenWorksWithNoConnectors() {
         assertEquals(List.of("/nothing"), new DatasetIngestPause().connectorsFor("/nothing"));
     }

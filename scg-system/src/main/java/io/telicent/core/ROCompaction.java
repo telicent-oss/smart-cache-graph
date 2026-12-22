@@ -164,7 +164,7 @@ final class ROCompaction {
         });
     }
 
-    private static void switchTo(DatasetGraphSwitchable container, DatasetGraphTDB current,
+    static void switchTo(DatasetGraphSwitchable container, DatasetGraphTDB current,
                                  DatasetGraphTDB compacted) {
         TransactionCoordinator txnMgr1 = current.getTxnSystem().getTxnMgr();
         TransactionCoordinator txnMgr2 = compacted.getTxnSystem().getTxnMgr();
@@ -294,7 +294,7 @@ final class ROCompaction {
     /**
      * Shuts down the old database once nothing is using it, then optionally deletes it
      */
-    private static void retire(DatasetGraphTDB old, Path db1, boolean deleteOld, Duration timeout) {
+    static void retire(DatasetGraphTDB old, Path db1, boolean deleteOld, Duration timeout) {
         // No transactions went through the switchable to the old database once it switched, so this is normally
         // immediate; it is bounded in case something holds a transaction on the old database directly.
         TransactionCoordinator txnMgr1 = old.getTxnSystem().getTxnMgr();
@@ -319,7 +319,7 @@ final class ROCompaction {
         }
     }
 
-    private static void copyConfigFiles(Location from, Location to) {
+    static void copyConfigFiles(Location from, Location to) {
         try (Stream<Path> files = Files.list(Path.of(from.getDirectoryPath()))) {
             for (Path f : files.filter(ROCompaction::isConfigFile).toList()) {
                 Files.copy(f, Path.of(to.getPath(f.getFileName().toString())));
