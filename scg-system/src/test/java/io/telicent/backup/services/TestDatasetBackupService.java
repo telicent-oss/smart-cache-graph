@@ -3005,6 +3005,10 @@ public class TestDatasetBackupService {
     private static final List<String> ORDERED_MODULES =
             List.of("zeta", "kafka", "tdb", "alpha", "labels", "mu", "beta", "omega", "delta", "gamma", "epsilon");
 
+    // A restore applies the modules in registration order except "labels", which always comes last
+    private static final List<String> RESTORE_ORDERED_MODULES =
+            List.of("zeta", "kafka", "tdb", "alpha", "mu", "beta", "omega", "delta", "gamma", "epsilon", "labels");
+
     private TriConsumer<DataAccessPoint, String, ObjectNode> recordingConsumer(String key, List<String> calls) {
         return (dap, path, node) -> {
             calls.add(key);
@@ -3042,7 +3046,7 @@ public class TestDatasetBackupService {
     }
 
     @Test
-    @DisplayName("Restore modules are applied in registration order")
+    @DisplayName("Restore modules are applied in registration order, except labels, which is applied last")
     public void applyRestoreMethods_registrationOrder() throws Exception {
         final List<String> restoreCalls = new java.util.ArrayList<>();
         try {
@@ -3050,8 +3054,8 @@ public class TestDatasetBackupService {
 
             cut.applyRestoreMethods(RESULT_NODE, null, baseDir.toString());
 
-            assertEquals(ORDERED_MODULES, restoreCalls);
-            assertEquals(ORDERED_MODULES, iterator2List(RESULT_NODE.fieldNames()));
+            assertEquals(RESTORE_ORDERED_MODULES, restoreCalls);
+            assertEquals(RESTORE_ORDERED_MODULES, iterator2List(RESULT_NODE.fieldNames()));
         } finally {
             deRegisterOrderedModules();
         }
@@ -3069,7 +3073,7 @@ public class TestDatasetBackupService {
 
             cut.applyRestoreMethods(RESULT_NODE, null, baseDir.toString());
 
-            assertEquals(ORDERED_MODULES, restoreCalls);
+            assertEquals(RESTORE_ORDERED_MODULES, restoreCalls);
         } finally {
             deRegisterOrderedModules();
         }
@@ -3132,7 +3136,7 @@ public class TestDatasetBackupService {
 
             assertDoesNotThrow(() -> cut.applyRestoreMethods(RESULT_NODE, null, baseDir.toString()));
 
-            assertEquals(ORDERED_MODULES, restoreCalls);
+            assertEquals(RESTORE_ORDERED_MODULES, restoreCalls);
             assertTrue(restoreConsumerMap.containsKey("late"));
             assertFalse(restoreConsumerMap.containsKey("omega"));
         } finally {

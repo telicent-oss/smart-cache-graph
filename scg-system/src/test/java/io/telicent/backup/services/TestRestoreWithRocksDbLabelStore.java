@@ -41,6 +41,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -168,8 +170,9 @@ class TestRestoreWithRocksDbLabelStore {
     // otherwise take the surefire fork (and every other test in it) down with it.
     // -----------------------------------------------------------------------------------
 
-    @Test
-    void givenRocksDbLabelStore_whenRestoreDataset_thenServerDoesNotCrash() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void givenRocksDbLabelStore_whenRestoreDataset_thenServerDoesNotCrash(boolean tdb2) throws Exception {
         // Given
         final Path childDir = Files.createDirectories(workDir.resolve("child"));
         final var builder = new ProcessBuilder(
@@ -178,7 +181,7 @@ class TestRestoreWithRocksDbLabelStore {
                 // Keep any JVM crash log with the rest of the child's scratch state rather than in the module directory
                 "-XX:ErrorFile=" + childDir.resolve("hs_err_pid%p.log"),
                 RestoreWithRocksDbLabelStoreHarness.class.getName(),
-                childDir.toString());
+                childDir.toString(), Boolean.toString(tdb2));
         builder.directory(childDir.toFile());
         builder.redirectErrorStream(true);
 

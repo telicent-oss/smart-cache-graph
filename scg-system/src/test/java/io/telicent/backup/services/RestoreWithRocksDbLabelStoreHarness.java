@@ -33,6 +33,7 @@ import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.apache.jena.sparql.core.Quad;
 import org.apache.jena.system.Txn;
+import org.apache.jena.tdb2.DatabaseMgr;
 
 import java.io.File;
 import java.io.OutputStream;
@@ -88,7 +89,7 @@ public final class RestoreWithRocksDbLabelStoreHarness {
         final Path workDir = args.length > 0 ? Path.of(args[0]) : Files.createTempDirectory("scg-rocks-labels-restore");
         Files.createDirectories(workDir);
 
-        final ObjectNode result = run(workDir);
+        final ObjectNode result = run(workDir, args.length > 1 && Boolean.parseBoolean(args[1]));
 
         System.out.println("Restore completed without crashing: " + result.toPrettyString());
     }
@@ -102,14 +103,19 @@ public final class RestoreWithRocksDbLabelStoreHarness {
      * @throws Exception If the harness cannot be set up
      */
     public static ObjectNode run(Path workDir) throws Exception {
+        return run(workDir, false);
+    }
+
+    private static ObjectNode run(Path workDir, boolean tdb2) throws Exception {
         final Path backupsDir = workDir.resolve("backups");
         Files.createDirectories(backupsDir);
         BackupUtils.dirBackups = backupsDir.toString();
 
         final File dbDir = workDir.resolve("labels.db").toFile();
         final var store = new DictionaryLabelStoreRocksDB(dbDir, new StoreFmtByHash(HasherUtil.createXX128Hasher()));
-        final DatasetGraphABAC dsg =
-                ABAC.authzDataset(DatasetGraphFactory.createTxnMem(), null, store, SysABAC.allowLabel, null);
+        final var data = tdb2 ? DatabaseMgr.connectDatasetGraph(workDir.resolve("tdb").toString())
+                             : DatasetGraphFactory.createTxnMem();
+        final DatasetGraphABAC dsg = ABAC.authzDataset(data, null, store, SysABAC.allowLabel, null);
 
         // Seed both the data and the labels so that the restore has real content to put back, and so that the labels
         // store holds enough state for the post-restore writes to touch freed memory
@@ -121,6 +127,11 @@ public final class RestoreWithRocksDbLabelStoreHarness {
         });
 
         writeBackup(store, backupsDir.resolve("1").resolve(DATASET_NAME));
+        // The live data and labels differ from the backup; restore must replace both.
+        Txn.executeWrite(dsg, () -> {
+            dsg.add(quad(QUAD_COUNT));
+            store.add(quad(0), Label.fromText("changed"));
+        });
 
         final var registry = new DataAccessPointRegistry();
         registry.register(new DataAccessPoint(DAP_NAME, DataService.newBuilder().dataset(dsg).build()));
@@ -128,6 +139,26 @@ public final class RestoreWithRocksDbLabelStoreHarness {
         final var service = new DatasetBackupService(registry, new RdfAbacPlugin());
         final ObjectNode result = OBJECT_MAPPER.createObjectNode();
         service.restoreDataset(backupsDir.resolve("1").toString(), DATASET_NAME, result);
+        if (!result.path(DATASET_NAME).path("tdb").path("success").asBoolean()
+                || !result.path(DATASET_NAME).path("labels").path("success").asBoolean()) {
+            throw new IllegalStateException("Restore failed: " + result);
+        }
+        Txn.executeRead(dsg, () -> {
+            if (data.getDefaultGraph().size() != QUAD_COUNT || data.contains(quad(QUAD_COUNT))) {
+                throw new IllegalStateException("Restored data does not match the backup");
+            }
+            for (int i = 0; i < QUAD_COUNT; i++) {
+                if (!data.contains(quad(i)) || !Label.fromText("seed" + i).equals(store.labelForQuad(quad(i)))) {
+                    throw new IllegalStateException("Restored data/security label mismatch for quad " + i);
+                }
+            }
+        });
+        // Exercise fresh native transactions and the new generation after switching.
+        Txn.executeWrite(dsg, () -> {
+            dsg.add(quad(QUAD_COUNT));
+            store.add(quad(QUAD_COUNT), Label.fromText("after-restore"));
+        });
+        dsg.close();
         return result;
     }
 
