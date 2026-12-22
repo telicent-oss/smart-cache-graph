@@ -120,7 +120,7 @@ class TestFreshGenerationRestore {
     @AfterEach
     void cleanup() {
         CONFIG.clear();
-        FMod_FusekiKafkaSCG.activeDriver = FMod_FusekiKafkaSCG::hasActiveDriver;
+        FMod_FusekiKafkaSCG.ACTIVE_DRIVER.set(FMod_FusekiKafkaSCG::hasActiveDriver);
         FMod_FusekiKafkaSCG.prepareOffsetReset = FMod_FusekiKafkaSCG.COMPLETION_AWARE_RESET;
         BackupUtils.dirBackups = originalBackupDir;
         DatasetBackupService.ingestPause = originalIngestPause;
@@ -766,14 +766,14 @@ class TestFreshGenerationRestore {
             FKRegistry.get().register(firstTopics, first);
             FKRegistry.get().register(secondTopics, second);
             // Neither connector is started, so Fuseki Kafka has no drivers for them; the tests stub FKS as if it did
-            FMod_FusekiKafkaSCG.activeDriver = name -> true;
+            FMod_FusekiKafkaSCG.ACTIVE_DRIVER.set(name -> true);
             FMod_FusekiKafkaSCG.prepareOffsetReset = (connector, savedOffsets) -> timeout ->
                     FKS.restoreOffsetForDataset(connector.getDatasetName(), savedOffsets);
         }
 
         @Override
         public void close() {
-            FMod_FusekiKafkaSCG.activeDriver = FMod_FusekiKafkaSCG::hasActiveDriver;
+            FMod_FusekiKafkaSCG.ACTIVE_DRIVER.set(FMod_FusekiKafkaSCG::hasActiveDriver);
             FMod_FusekiKafkaSCG.prepareOffsetReset = FMod_FusekiKafkaSCG.COMPLETION_AWARE_RESET;
             FKRegistry.get().unregister(firstTopics, first);
             FKRegistry.get().unregister(secondTopics, second);

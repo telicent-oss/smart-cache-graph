@@ -216,58 +216,102 @@ public final class TDB2Restore implements AutoCloseable {
      */
     public static TDB2Restore prepare(DatasetGraphSwitchable container, Consumer<StreamRDF> parse) throws IOException {
         TDB2Restore restore = new TDB2Restore(container);
-        Location location = Location.create(restore.temporary);
+        boolean loaded = false;
         try {
-            ROCompaction.copyConfigFiles(restore.current.getLocation(), location);
-            DatasetGraphTDB target = StoreConnection.connectCreate(location).getDatasetGraphTDB();
-            // Jena's phased loader logs indexer-thread failures without propagating them to finishBulk().
-            // The sequential bulk loader also defers secondary indexes, but performs every write on this thread,
-            // so failures abort this isolated generation instead of publishing incomplete data (or stalling a pipe).
-            DataLoader loader = LoaderFactory.sequentialLoader(target, MonitorOutputs.nullOutput());
-            TupleTable triples = target.getTripleTable().getNodeTupleTable().getTupleTable();
-            TupleTable quads = target.getQuadTable().getNodeTupleTable().getTupleTable();
-            TupleIndex[] tripleIndexes = triples.getIndexes().clone();
-            TupleIndex[] quadIndexes = quads.getIndexes().clone();
-            try {
-                loader.startBulk();
-                parse.accept(new StreamRDFWrapper(loader.streamRDF()) {
-                    @Override
-                    public void quad(Quad quad) {
-                        // N-Quads emits default-graph statements as quads; the sequential loader requires triples.
-                        if (quad.isDefaultGraph() || quad.isTriple()) {
-                            triple(quad.asTriple());
-                        } else {
-                            super.quad(quad);
-                        }
-                    }
-                });
-                loader.finishBulk();
-                copyPrefixes(restore.container, target);
-            } catch (RuntimeException | Error ex) {
-                if (target.isInTransaction()) {
-                    try {
-                        loader.finishException(ex instanceof RuntimeException runtime ? runtime : new RuntimeException(ex));
-                    } catch (RuntimeException cleanup) {
-                        ex.addSuppressed(cleanup);
-                    }
-                }
-                throw ex;
-            } finally {
-                // The loader detaches secondary indexes while parsing. On failure it doesn't reattach them, but
-                // closing/uncaching the failed store must close those indexes too before its files are deleted.
-                restoreIndexes(triples, tripleIndexes);
-                restoreIndexes(quads, quadIndexes);
-            }
+            restore.load(parse);
+            loaded = true;
             return restore;
-        } catch (RuntimeException | Error ex) {
-            try {
-                restore.close();
-            } catch (RuntimeException cleanup) {
-                ex.addSuppressed(cleanup);
+        } finally {
+            if (!loaded) {
+                // Whatever stopped the load, including an Error, discard its partial generation
+                restore.discardAfterFailedLoad();
             }
-            throw ex;
+        }
+    }
+
+    private void load(Consumer<StreamRDF> parse) {
+        Location location = Location.create(temporary);
+        try {
+            ROCompaction.copyConfigFiles(current.getLocation(), location);
+            DatasetGraphTDB target = StoreConnection.connectCreate(location).getDatasetGraphTDB();
+            bulkLoad(target, parse);
+            copyPrefixes(container, target);
         } finally {
             StoreConnection.internalExpel(location, true);
+        }
+    }
+
+    /**
+     * Jena's phased loader logs indexer-thread failures without propagating them to finishBulk(). The sequential bulk
+     * loader also defers secondary indexes, but performs every write on this thread, so failures abort this isolated
+     * generation instead of publishing incomplete data (or stalling a pipe).
+     */
+    private static void bulkLoad(DatasetGraphTDB target, Consumer<StreamRDF> parse) {
+        DataLoader loader = LoaderFactory.sequentialLoader(target, MonitorOutputs.nullOutput());
+        TupleTable triples = target.getTripleTable().getNodeTupleTable().getTupleTable();
+        TupleTable quads = target.getQuadTable().getNodeTupleTable().getTupleTable();
+        TupleIndex[] tripleIndexes = triples.getIndexes().clone();
+        TupleIndex[] quadIndexes = quads.getIndexes().clone();
+        RuntimeException failure = null;
+        boolean finished = false;
+        try {
+            loader.startBulk();
+            parse.accept(new DefaultGraphAsTriples(loader.streamRDF()));
+            loader.finishBulk();
+            finished = true;
+        } catch (RuntimeException ex) {
+            failure = ex;
+            throw ex;
+        } finally {
+            if (!finished) {
+                abortLoad(target, loader, failure);
+            }
+            // The loader detaches secondary indexes while parsing. On failure it doesn't reattach them, but
+            // closing/uncaching the failed store must close those indexes too before its files are deleted.
+            restoreIndexes(triples, tripleIndexes);
+            restoreIndexes(quads, quadIndexes);
+        }
+    }
+
+    /** Ends a failed load's write transaction; the generation it was writing is discarded either way */
+    private static void abortLoad(DatasetGraphTDB target, DataLoader loader, RuntimeException failure) {
+        if (!target.isInTransaction()) {
+            return;
+        }
+        try {
+            loader.finishException(failure != null ? failure : new TDBException("Restore load did not complete"));
+        } catch (RuntimeException cleanup) {
+            if (failure != null) {
+                failure.addSuppressed(cleanup);
+            } else {
+                LOG.warn("[RESTORE] Could not end a failed restore load cleanly: {}", cleanup.getMessage());
+            }
+        }
+    }
+
+    /** Discards a load that failed, without hiding why it failed */
+    private void discardAfterFailedLoad() {
+        try {
+            close();
+        } catch (RuntimeException cleanup) {
+            LOG.warn("[RESTORE] Could not discard the failed restore load {}: {}", temporary, cleanup.getMessage(),
+                     cleanup);
+        }
+    }
+
+    /** N-Quads emits default-graph statements as quads; the sequential loader requires triples. */
+    private static final class DefaultGraphAsTriples extends StreamRDFWrapper {
+        DefaultGraphAsTriples(StreamRDF destination) {
+            super(destination);
+        }
+
+        @Override
+        public void quad(Quad quad) {
+            if (quad.isDefaultGraph() || quad.isTriple()) {
+                triple(quad.asTriple());
+            } else {
+                super.quad(quad);
+            }
         }
     }
 

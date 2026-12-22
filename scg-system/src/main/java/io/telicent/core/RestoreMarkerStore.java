@@ -210,8 +210,8 @@ public final class RestoreMarkerStore {
                     return null;
                 } catch (RuntimeException ex) {
                     failure.set(ex);
-                    // A durable completion could not be established. Keep admission and ingest closed in this JVM;
-                    // the prior marker on disk also withholds the dataset on restart.
+                    // The completion could not be made durable, so keep admission and ingest closed in this JVM.
+                    // The earlier marker still on disk also withholds the dataset after a restart.
                     return current.ended(RestoreMarker.State.INCOMPLETE, ex.getMessage());
                 }
             }

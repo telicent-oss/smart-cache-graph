@@ -49,8 +49,8 @@ import java.io.File;
 import java.time.Duration;
 import java.util.function.BiFunction;
 import java.nio.file.Path;
-import java.lang.reflect.Field;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -235,35 +235,15 @@ public class FMod_FusekiKafkaSCG extends FMod_FusekiKafka {
         ArrayNode nodeList = OBJECT_MAPPER.createArrayNode();
         resultNode.set(dataset, nodeList);
         List<KafkaRestore> prepared = new ArrayList<>();
-        String failure = null;
-        // Read and validate every saved state before the first irreversible reset. A missing or corrupt file for a
-        // later connector must leave all earlier connectors at their original offsets.
-        for (KConnectorDesc conn : kafkaConnectionList) {
-            ObjectNode node = OBJECT_MAPPER.createObjectNode();
-            node.put(SUCCESS, false);
-            node.put("reason", "Offsets were not applied because Kafka restore did not complete");
-            nodeList.add(node);
-            try {
-                prepared.add(prepareKafkaConnection(conn, dataset, path, node));
-            } catch (RuntimeException ex) {
-                node.put("reason", ex.getMessage());
-                if (failure == null) {
-                    failure = ex.getMessage();
-                }
-            }
-        }
-        if (prepared.size() != kafkaConnectionList.size()) {
+        String failure = prepareAll(kafkaConnectionList, dataset, path, nodeList, prepared);
+        if (failure != null) {
             resultNode.put(SUCCESS, false);
-            resultNode.put("reason", failure == null ? "Unable to validate Kafka restore states" : failure);
+            resultNode.put("reason", failure);
             return;
         }
         final Duration timeout;
         try {
-            timeout = Duration.parse(Configurator.get("KAFKA_RESTORE_RESET_TIMEOUT", value -> value, "PT30S"));
-            if (timeout.isNegative() || timeout.isZero()) {
-                throw new IllegalArgumentException("KAFKA_RESTORE_RESET_TIMEOUT must be positive");
-            }
-            timeout.toNanos();
+            timeout = resetTimeout();
         } catch (RuntimeException ex) {
             resultNode.put(SUCCESS, false);
             resultNode.put("reason", ex.getMessage());
@@ -288,6 +268,46 @@ public class FMod_FusekiKafkaSCG extends FMod_FusekiKafka {
             }
         }
         resultNode.put(SUCCESS, true);
+    }
+
+    /**
+     * Reads and validates every connector's saved state before the first irreversible reset, so that a missing or
+     * corrupt file for a later connector leaves all earlier connectors at their original offsets
+     *
+     * @return {@code null} if every connector was prepared, otherwise the first failure
+     */
+    private String prepareAll(List<KConnectorDesc> connectors, String dataset, String path, ArrayNode nodeList,
+                              List<KafkaRestore> prepared) {
+        String failure = null;
+        for (KConnectorDesc conn : connectors) {
+            ObjectNode node = OBJECT_MAPPER.createObjectNode();
+            node.put(SUCCESS, false);
+            node.put("reason", "Offsets were not applied because Kafka restore did not complete");
+            nodeList.add(node);
+            try {
+                prepared.add(prepareKafkaConnection(conn, dataset, path, node));
+            } catch (RuntimeException ex) {
+                node.put("reason", ex.getMessage());
+                if (failure == null) {
+                    failure = ex.getMessage() != null ? ex.getMessage() : "Unable to validate Kafka restore states";
+                }
+            }
+        }
+        return failure;
+    }
+
+    /** Longest a reset timeout can be, as a deadline is measured in nanoseconds */
+    private static final Duration MAX_RESET_TIMEOUT = Duration.ofNanos(Long.MAX_VALUE);
+
+    private static Duration resetTimeout() {
+        Duration timeout = Duration.parse(Configurator.get("KAFKA_RESTORE_RESET_TIMEOUT", value -> value, "PT30S"));
+        if (timeout.isNegative() || timeout.isZero()) {
+            throw new IllegalArgumentException("KAFKA_RESTORE_RESET_TIMEOUT must be positive");
+        }
+        if (timeout.compareTo(MAX_RESET_TIMEOUT) > 0) {
+            throw new IllegalArgumentException("KAFKA_RESTORE_RESET_TIMEOUT must be at most " + MAX_RESET_TIMEOUT);
+        }
+        return timeout;
     }
 
     private record KafkaRestore(ObjectNode result, KafkaOffsetRestore.Prepared reset) { }
@@ -346,7 +366,8 @@ public class FMod_FusekiKafkaSCG extends FMod_FusekiKafka {
      * Production code must leave it as {@link #hasActiveDriver(String)}.
      * </p>
      */
-    public static volatile Predicate<String> activeDriver = FMod_FusekiKafkaSCG::hasActiveDriver;
+    public static final AtomicReference<Predicate<String>> ACTIVE_DRIVER =
+            new AtomicReference<>(FMod_FusekiKafkaSCG::hasActiveDriver);
 
     /**
      * Reports whether {@link FKS#restoreOffsetForDataset(String, FusekiOffsetStore)} would actually reset anything
@@ -363,13 +384,8 @@ public class FMod_FusekiKafkaSCG extends FMod_FusekiKafka {
      */
     public static boolean hasActiveDriver(String connectorDataset) {
         try {
-            Field field = FKS.class.getDeclaredField("DRIVERS");
-            field.setAccessible(true);
-            if (!(field.get(null) instanceof Map<?, ?> drivers)) {
-                throw new IllegalStateException("FKS.DRIVERS is not a map");
-            }
-            return drivers.get(connectorDataset) instanceof Collection<?> running && !running.isEmpty();
-        } catch (ReflectiveOperationException | RuntimeException ex) {
+            return !KafkaOffsetRestore.runningDrivers(connectorDataset).isEmpty();
+        } catch (RuntimeException ex) {
             throw new IllegalStateException("Cannot tell whether Kafka connector " + connectorDataset
                     + " is running, so its offsets cannot be restored safely: " + ex.getMessage(), ex);
         }
@@ -388,7 +404,7 @@ public class FMod_FusekiKafkaSCG extends FMod_FusekiKafka {
             LOG.warn("Unable to restore Kafka for dataset {} as restore file {} not suitable.", dataset, filename);
             throw new IllegalArgumentException(errorMessage);
         }
-        if (!activeDriver.test(conn.getDatasetName())) {
+        if (!ACTIVE_DRIVER.get().test(conn.getDatasetName())) {
             // Fuseki Kafka would log a warning and reset nothing, and the restore would publish the backup's data
             // with the current offsets: refuse before any connector's offsets are reset
             String errorMessage = String.format(

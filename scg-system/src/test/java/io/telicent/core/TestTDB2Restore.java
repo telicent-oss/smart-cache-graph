@@ -51,8 +51,11 @@ import static org.mockito.Mockito.*;
 class TestTDB2Restore {
     @TempDir Path directory;
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
-    private static final String DATA = "<urn:new> <urn:p> <urn:o> .\n"
-            + "_:same <urn:p> <urn:o> <urn:g> .\n_:same <urn:q> <urn:o> .\n";
+    private static final String DATA = """
+            <urn:new> <urn:p> <urn:o> .
+            _:same <urn:p> <urn:o> <urn:g> .
+            _:same <urn:q> <urn:o> .
+            """;
 
     private DatasetGraphSwitchable dataset;
     private boolean seeded;

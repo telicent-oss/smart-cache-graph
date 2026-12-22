@@ -1131,9 +1131,9 @@ public class DatasetBackupService {
             response.put(SUCCESS, false);
             return false;
         }
-        DatasetGraph dsg = dataAccessPoint.getDataService().getDataset();
         Optional<DatasetMaintenanceRegistry.MaintenanceHandle> maintenance =
-                DatasetMaintenanceRegistry.begin(dsg, dataAccessPoint.getName(),
+                DatasetMaintenanceRegistry.begin(dataAccessPoint.getDataService().getDataset(),
+                                                 dataAccessPoint.getName(),
                                                  DatasetMaintenanceRegistry.MaintenanceOperation.RESTORE);
         if (maintenance.isEmpty()) {
             LOG.warn("[RESTORE] Skipping dataset {} - another maintenance operation is already in progress",
@@ -1142,125 +1142,174 @@ public class DatasetBackupService {
             response.put(SUCCESS, false);
             return false;
         }
-        final DatasetGraphSwitchable markerTarget = maintenance.get().dataset();
-        boolean markerWritten = false;
+        return new DatasetRestore(restorePath, datasetName, response, dataAccessPoint, maintenance.get())
+                .run(diskRequirement);
+    }
 
-        LOG.info("[RESTORE] >>>> Starting restore of dataset {} from {}", datasetName, restorePath + "/" + datasetName);
-        // Pause Kafka ingest for this dataset before touching the on-disk stores. The connectors writing into the
-        // dataset are matched by name, as they may be registered under the dataset or one of its endpoints.
-        DatasetIngestPause.Handle ingest = null;
-        try {
-            // The rollback point (or an earlier dataset restore) may have consumed space since the first check.
-            // Recheck before ingest is paused, any marker is written, or a new generation is created.
+    /**
+     * One dataset's restore, from the moment it holds the dataset's maintenance claim until it releases it
+     */
+    private final class DatasetRestore {
+        private final String restorePath;
+        private final String datasetName;
+        private final ObjectNode response;
+        private final DataAccessPoint dataAccessPoint;
+        private final DatasetMaintenanceRegistry.MaintenanceHandle maintenance;
+        private final DatasetGraphSwitchable markerTarget;
+        private boolean markerWritten;
+        private DatasetIngestPause.Handle ingest;
+
+        DatasetRestore(String restorePath, String datasetName, ObjectNode response, DataAccessPoint dataAccessPoint,
+                       DatasetMaintenanceRegistry.MaintenanceHandle maintenance) {
+            this.restorePath = restorePath;
+            this.datasetName = datasetName;
+            this.response = response;
+            this.dataAccessPoint = dataAccessPoint;
+            this.maintenance = maintenance;
+            this.markerTarget = maintenance.dataset();
+        }
+
+        /**
+         * @return False if the restore was refused before it started, otherwise true, even if a module then failed
+         */
+        boolean run(RestoreDiskSpace.Requirement diskRequirement) {
+            LOG.info("[RESTORE] >>>> Starting restore of dataset {} from {}", datasetName,
+                     restorePath + "/" + datasetName);
             try {
-                RestoreDiskSpace.Requirement required = diskRequirement != null ? diskRequirement
+                String refusal = checkDiskSpace(diskRequirement);
+                if (refusal == null) {
+                    refusal = pauseIngest();
+                }
+                if (refusal == null) {
+                    refusal = awaitInFlightRequests();
+                }
+                if (refusal != null) {
+                    fail(refusal);
+                    return false;
+                }
+                restoreStores();
+            } catch (RuntimeException ex) {
+                LOG.error("[RESTORE] Error while restoring dataset {}: {}", datasetName, ex.getMessage(), ex);
+                fail(ex.getMessage());
+            } finally {
+                finish();
+            }
+            return true;
+        }
+
+        private void fail(String reason) {
+            response.put(REASON, reason);
+            response.put(SUCCESS, false);
+        }
+
+        /**
+         * The rollback point (or an earlier dataset restore) may have consumed space since the first check. Recheck
+         * before ingest is paused, any marker is written, or a new generation is created.
+         *
+         * @return Why there isn't room, or {@code null} if there is
+         */
+        private String checkDiskSpace(RestoreDiskSpace.Requirement estimated) {
+            try {
+                RestoreDiskSpace.Requirement required = estimated != null ? estimated
                         : restoreDiskRequirement(dataAccessPoint, restorePath, datasetName);
                 if (required != null && RestoreDiskSpace.enabled()) {
                     RestoreDiskSpace.check(markerTarget, datasetName, required);
                 }
+                return null;
             } catch (IOException ex) {
-                response.put(REASON, ex.getMessage());
-                response.put(SUCCESS, false);
-                return false;
+                return ex.getMessage();
             }
+        }
+
+        /**
+         * Pauses Kafka ingest for this dataset before touching the on-disk stores. The connectors writing into the
+         * dataset are matched by name, as they may be registered under the dataset or one of its endpoints.
+         *
+         * @return Why ingest could not be paused, or {@code null} if it was
+         */
+        private String pauseIngest() {
             LOG.info("[RESTORE] Pausing Kafka ingest for {} before restore", dataAccessPoint.getName());
             ingest = RestoreMarkerStore.quarantine(markerTarget).isPresent()
-                    ? ingestPause.pauseKeepingStopped(dataAccessPoint.getName(), KAFKA_PAUSE_TIMEOUT)
-                    : ingestPause.pause(dataAccessPoint.getName(), KAFKA_PAUSE_TIMEOUT);
-            if (!ingest.isIngestStopped()) {
-                response.put(REASON, kafkaPauseTimedOut(ingest.connectorNames()));
-                response.put(SUCCESS, false);
-                return false;
-            }
-            // New requests have been rejected since the maintenance indicator was registered above, but any admitted
-            // just before that are still reading the stores this restore is about to close and replace.  Wait for
-            // them to finish rather than pulling the data out from underneath them.
+                     ? ingestPause.pauseKeepingStopped(dataAccessPoint.getName(), KAFKA_PAUSE_TIMEOUT)
+                     : ingestPause.pause(dataAccessPoint.getName(), KAFKA_PAUSE_TIMEOUT);
+            return ingest.isIngestStopped() ? null : kafkaPauseTimedOut(ingest.connectorNames());
+        }
+
+        /**
+         * New requests have been rejected since the maintenance claim was registered, but any admitted just before
+         * that are still reading the stores this restore is about to close and replace. Waits for them to finish
+         * rather than pulling the data out from underneath them.
+         *
+         * @return Why the restore can't wait for them, or {@code null} if they have finished
+         */
+        private String awaitInFlightRequests() {
             try {
-                if (!DatasetMaintenanceRegistry.awaitRequests(maintenance.get(), REQUEST_DRAIN_TIMEOUT)) {
-                    response.put(REASON, "Timed out after " + REQUEST_DRAIN_TIMEOUT
-                                            + " waiting for in-flight requests on " + dataAccessPoint.getName()
-                                            + " to finish; aborting restore");
-                    response.put(SUCCESS, false);
-                    return false;
+                if (!DatasetMaintenanceRegistry.awaitRequests(maintenance, REQUEST_DRAIN_TIMEOUT)) {
+                    return "Timed out after " + REQUEST_DRAIN_TIMEOUT + " waiting for in-flight requests on "
+                           + dataAccessPoint.getName() + " to finish; aborting restore";
                 }
+                return null;
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                response.put(REASON, "Interrupted while waiting for in-flight requests on "
-                                        + dataAccessPoint.getName() + " to finish; aborting restore");
-                response.put(SUCCESS, false);
-                return false;
+                return "Interrupted while waiting for in-flight requests on " + dataAccessPoint.getName()
+                       + " to finish; aborting restore";
             }
+        }
+
+        private void restoreStores() {
             if (TDB2Restore.supports(markerTarget)) {
-                // Loading the isolated copy must precede the marker: a crash here leaves every live store intact.
-                String file = restorePath + "/" + datasetName + "/" + MODULE_TDB + "/"
-                        + sanitiseName(dataAccessPoint.getName()) + BACKUP_SUFFIX + RDF_BACKUP_SUFFIX;
-                try (InputStream fis = new FileInputStream(file);
-                     InputStream gis = new GZIPInputStream(fis);
-                     TDB2Restore prepared = TDB2Restore.prepare(markerTarget, stream -> RDFParser.create()
-                             .source(gis)
-                             .labelToNode(dataSecurityPlugin.prepareLabelToNode())
-                             .lang(NQUADS)
-                             .parse(stream))) {
-                    RestoreMarkerStore.begin(markerTarget, dataAccessPoint.getName(), backupIdOf(restorePath));
-                    markerWritten = true;
-                    boolean published = prepared.publish(REQUEST_DRAIN_TIMEOUT, () -> {
-                        applyRestoreMethods(response, dataAccessPoint, restorePath + "/" + datasetName, true);
-                        return response.path(SUCCESS).asBoolean(true);
-                    }, () -> RestoreMarkerStore.moduleStarted(markerTarget, MODULE_TDB));
-                    if (published) {
-                        RestoreMarkerStore.moduleRestored(markerTarget, MODULE_TDB);
-                    }
-                } catch (IOException ex) {
-                    throw new java.io.UncheckedIOException(ex);
-                }
+                restoreIntoNewGeneration();
             } else {
-                RestoreMarkerStore.begin(markerTarget, dataAccessPoint.getName(), backupIdOf(restorePath));
-                markerWritten = true;
+                beginMarker();
                 // Non-TDB2 datasets retain the transactional restore path. Never transact on the labels store:
                 // restoring it closes and reopens its files underneath any active transaction.
-                Txn.executeWrite(restoreLockTarget(dsg),
+                Txn.executeWrite(restoreLockTarget(dataAccessPoint.getDataService().getDataset()),
                                  () -> applyRestoreMethods(response, dataAccessPoint, restorePath + "/" + datasetName));
             }
-        } catch (RuntimeException ex) {
-            LOG.error("[RESTORE] Error while restoring dataset {}: {}", datasetName, ex.getMessage(), ex);
-            response.put(REASON, ex.getMessage());
-            response.put(SUCCESS, false);
-        } finally {
+        }
+
+        private void beginMarker() {
+            RestoreMarkerStore.begin(markerTarget, dataAccessPoint.getName(), backupIdOf(restorePath));
+            markerWritten = true;
+        }
+
+        private void restoreIntoNewGeneration() {
+            // Loading the isolated copy must precede the marker: a crash here leaves every live store intact.
+            String file = restorePath + "/" + datasetName + "/" + MODULE_TDB + "/"
+                          + sanitiseName(dataAccessPoint.getName()) + BACKUP_SUFFIX + RDF_BACKUP_SUFFIX;
+            try (InputStream fis = new FileInputStream(file);
+                 InputStream gis = new GZIPInputStream(fis);
+                 TDB2Restore prepared = TDB2Restore.prepare(markerTarget, stream -> RDFParser.create()
+                         .source(gis)
+                         .labelToNode(dataSecurityPlugin.prepareLabelToNode())
+                         .lang(NQUADS)
+                         .parse(stream))) {
+                beginMarker();
+                boolean published = prepared.publish(REQUEST_DRAIN_TIMEOUT, () -> {
+                    applyRestoreMethods(response, dataAccessPoint, restorePath + "/" + datasetName, true);
+                    return response.path(SUCCESS).asBoolean(true);
+                }, () -> RestoreMarkerStore.moduleStarted(markerTarget, MODULE_TDB));
+                if (published) {
+                    RestoreMarkerStore.moduleRestored(markerTarget, MODULE_TDB);
+                }
+            } catch (IOException ex) {
+                throw new java.io.UncheckedIOException(ex);
+            }
+        }
+
+        /** Records the outcome, then resumes ingest unless the dataset is withheld, then releases the dataset */
+        private void finish() {
             boolean succeeded = restoreSucceeded(response);
             try {
                 if (markerWritten) {
                     // Publish quarantine/success before reopening admission or resuming writers.
-                    try {
-                        RestoreMarkerStore.complete(markerTarget, succeeded, restoreFailureReason(response));
-                    } catch (RuntimeException ex) {
-                        // complete() keeps the dataset withheld whenever it can't record the outcome, so the
-                        // response must say so, and the other datasets in this request must still be restored
-                        LOG.error("[RESTORE] Could not record the outcome of restoring {}: {}", datasetName,
-                                  ex.getMessage(), ex);
-                        final String reason = succeeded
-                                              ? "The restored data is live, but the restore marker could not be removed"
-                                              : restoreFailureReason(response)
-                                                + "; also, the restore marker could not be updated";
-                        final boolean withheld = RestoreMarkerStore.quarantine(markerTarget).isPresent();
-                        response.put(SUCCESS, false);
-                        response.put(REASON, reason + (withheld ? ", so the dataset stays withheld until a successful "
-                                                                  + "restore: " : ": ") + ex.getMessage());
-                        succeeded = false;
-                    }
+                    succeeded = recordOutcome(succeeded);
                 }
             } finally {
                 try {
-                    if (ingest != null) {
-                        if (RestoreMarkerStore.quarantine(markerTarget).isEmpty()) {
-                            LOG.info("[RESTORE] Resuming Kafka ingest for {} after restore", dataAccessPoint.getName());
-                            ingest.close();
-                        } else {
-                            LOG.warn("[RESTORE] Keeping Kafka ingest paused for {} after an incomplete restore; "
-                                     + "a successful restore is required before resuming", dataAccessPoint.getName());
-                        }
-                    }
+                    resumeIngestUnlessWithheld();
                 } finally {
-                    DatasetMaintenanceRegistry.end(maintenance.get());
+                    DatasetMaintenanceRegistry.end(maintenance);
                 }
             }
             if (succeeded) {
@@ -1270,7 +1319,42 @@ public class DatasetBackupService {
                           restoreFailureReason(response));
             }
         }
-        return true;
+
+        /**
+         * @return Whether the restore still counts as a success once its outcome has been recorded
+         */
+        private boolean recordOutcome(boolean succeeded) {
+            try {
+                RestoreMarkerStore.complete(markerTarget, succeeded, restoreFailureReason(response));
+                return succeeded;
+            } catch (RuntimeException ex) {
+                // complete() keeps the dataset withheld whenever it can't record the outcome, so the response must
+                // say so, and the other datasets in this request must still be restored
+                LOG.error("[RESTORE] Could not record the outcome of restoring {}: {}", datasetName, ex.getMessage(),
+                          ex);
+                final String reason = succeeded
+                                      ? "The restored data is live, but the restore marker could not be removed"
+                                      : restoreFailureReason(response) + "; also, the restore marker could not be "
+                                        + "updated";
+                final boolean withheld = RestoreMarkerStore.quarantine(markerTarget).isPresent();
+                fail(reason + (withheld ? ", so the dataset stays withheld until a successful restore: " : ": ")
+                     + ex.getMessage());
+                return false;
+            }
+        }
+
+        private void resumeIngestUnlessWithheld() {
+            if (ingest == null) {
+                return;
+            }
+            if (RestoreMarkerStore.quarantine(markerTarget).isEmpty()) {
+                LOG.info("[RESTORE] Resuming Kafka ingest for {} after restore", dataAccessPoint.getName());
+                ingest.close();
+            } else {
+                LOG.warn("[RESTORE] Keeping Kafka ingest paused for {} after an incomplete restore; "
+                         + "a successful restore is required before resuming", dataAccessPoint.getName());
+            }
+        }
     }
 
     /**
@@ -1431,57 +1515,89 @@ public class DatasetBackupService {
         // the backup's labels over data that is no longer the backup's. Stop at the first one to lose the txn.
         final boolean transactional = lockTarget != null && lockTarget.isInTransaction();
         for (Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>> entry : restoreOrder()) {
-            ObjectNode node = OBJECT_MAPPER.createObjectNode();
-            String modRestorePath = restorePath + "/" + entry.getKey() + "/";
-            node.put("folder", modRestorePath);
-            if (!checkPathExistsAndIsDir(modRestorePath)) {
-                node.put(REASON, "Restore path not found: " + modRestorePath);
-                node.put(SUCCESS, false);
-            } else {
-                try {
-                    if (preparedTDB && MODULE_TDB.equals(entry.getKey())) {
-                        node.put("restorePath", modRestorePath + "/" + sanitiseName(dataAccessPoint.getName())
-                                + BACKUP_SUFFIX + RDF_BACKUP_SUFFIX);
-                        node.put(SUCCESS, true);
-                    } else {
-                        entry.getValue().accept(dataAccessPoint, modRestorePath, node);
-                    }
-                } catch (RuntimeException | DataSecurityException e) {
-                    node.put(REASON, e.getMessage());
-                    node.put(SUCCESS, false);
-                }
-            }
-            moduleJSON.set(entry.getKey(), node);
+            final String module = entry.getKey();
+            ObjectNode node = runRestoreModule(entry, dataAccessPoint, restorePath, preparedTDB);
+            moduleJSON.set(module, node);
             if (node.path(SUCCESS).asBoolean(false)) {
                 // Keep the on-disk record of how far the restore got up to date as each store is replaced
-                if (!preparedTDB || !MODULE_TDB.equals(entry.getKey())) {
-                    RestoreMarkerStore.moduleRestored(markerTarget, entry.getKey());
+                if (!isPreparedTdb(preparedTDB, module)) {
+                    RestoreMarkerStore.moduleRestored(markerTarget, module);
                 }
-            } else if ((preparedTDB || leftPartialWork(markerTarget, entry.getKey()))
-                    && !(MODULE_LABELS.equals(entry.getKey())
-                    && NO_LABELS_RESTORE_STORE.equals(node.path(REASON).asText())
-                    && dataSecurityPlugin.prepareLabelledDataset(dataAccessPoint.getDataService().getDataset())
-                                         .flatMap(DatasetGraphLabelled::labelsStore).isEmpty())) {
-                // Only an absent labels store is optional; an existing store without restore support must fail.
-                // TDB2 fresh-generation restore: nothing else may be replaced after any module fails. In particular,
-                // never publish data whose security labels or Kafka offsets could not be restored.
-                // Transactional restore: other failures keep their long-standing behaviour (the restore goes on), but
-                // a module that failed after starting irreversible work, such as Kafka offsets reset for some
-                // connectors and not others, stops it: nothing more is replaced and it is never reported a success.
+            } else if (stopsRestore(node, module, dataAccessPoint, markerTarget, preparedTDB)) {
                 moduleJSON.put(SUCCESS, false);
-                moduleJSON.put(REASON, node.path(REASON).asText("Restore module failed: " + entry.getKey()));
+                moduleJSON.put(REASON, node.path(REASON).asText("Restore module failed: " + module));
                 return;
             }
             if (transactional && !lockTarget.isInTransaction()) {
                 LOG.error("[RESTORE] Abandoning the restore of {} after the {} module: its write transaction was "
                                   + "aborted, so no further store may be touched",
-                          dataAccessPoint.getName(), entry.getKey());
-                moduleJSON.put(REASON, "Restore abandoned after the " + entry.getKey()
+                          dataAccessPoint.getName(), module);
+                moduleJSON.put(REASON, "Restore abandoned after the " + module
                         + " module aborted the restore's transaction; the remaining stores were left alone");
                 moduleJSON.put(SUCCESS, false);
                 return;
             }
         }
+    }
+
+    /** Whether a module is the TDB2 store, already loaded into a new generation that publication will switch to */
+    private static boolean isPreparedTdb(boolean preparedTDB, String module) {
+        return preparedTDB && MODULE_TDB.equals(module);
+    }
+
+    /**
+     * Runs one restore module
+     *
+     * @return The module's result, which says whether it succeeded
+     */
+    private static ObjectNode runRestoreModule(Map.Entry<String, TriConsumer<DataAccessPoint, String, ObjectNode>> entry,
+                                               DataAccessPoint dataAccessPoint, String restorePath,
+                                               boolean preparedTDB) {
+        ObjectNode node = OBJECT_MAPPER.createObjectNode();
+        String modRestorePath = restorePath + "/" + entry.getKey() + "/";
+        node.put("folder", modRestorePath);
+        if (!checkPathExistsAndIsDir(modRestorePath)) {
+            node.put(REASON, "Restore path not found: " + modRestorePath);
+            node.put(SUCCESS, false);
+            return node;
+        }
+        try {
+            if (isPreparedTdb(preparedTDB, entry.getKey())) {
+                node.put("restorePath", modRestorePath + "/" + sanitiseName(dataAccessPoint.getName())
+                        + BACKUP_SUFFIX + RDF_BACKUP_SUFFIX);
+                node.put(SUCCESS, true);
+            } else {
+                entry.getValue().accept(dataAccessPoint, modRestorePath, node);
+            }
+        } catch (RuntimeException | DataSecurityException e) {
+            node.put(REASON, e.getMessage());
+            node.put(SUCCESS, false);
+        }
+        return node;
+    }
+
+    /**
+     * Whether a failed module stops the restore
+     * <p>
+     * TDB2 fresh-generation restore: nothing else may be replaced after any module fails. In particular, never publish
+     * data whose security labels or Kafka offsets could not be restored. Transactional restore: other failures keep
+     * their long-standing behaviour (the restore goes on), but a module that failed after starting irreversible work,
+     * such as Kafka offsets reset for some connectors and not others, stops it: nothing more is replaced and it is
+     * never reported a success. Either way, a labels store that doesn't exist is optional and stops nothing.
+     * </p>
+     */
+    private boolean stopsRestore(ObjectNode node, String module, DataAccessPoint dataAccessPoint,
+                                 DatasetGraphSwitchable markerTarget, boolean preparedTDB) {
+        return (preparedTDB || leftPartialWork(markerTarget, module))
+               && !optionalLabelsStoreAbsent(node, module, dataAccessPoint);
+    }
+
+    /** Only an absent labels store is optional; an existing store without restore support must fail. */
+    private boolean optionalLabelsStoreAbsent(ObjectNode node, String module, DataAccessPoint dataAccessPoint) {
+        return MODULE_LABELS.equals(module)
+               && NO_LABELS_RESTORE_STORE.equals(node.path(REASON).asText())
+               && dataSecurityPlugin.prepareLabelledDataset(dataAccessPoint.getDataService().getDataset())
+                                    .flatMap(DatasetGraphLabelled::labelsStore).isEmpty();
     }
 
     /**

@@ -68,14 +68,14 @@ public class TestFusekiKafkaSCG {
      */
     @BeforeEach
     public void treatConnectorsAsRunning() {
-        FMod_FusekiKafkaSCG.activeDriver = name -> true;
+        FMod_FusekiKafkaSCG.ACTIVE_DRIVER.set(name -> true);
         FMod_FusekiKafkaSCG.prepareOffsetReset = (connector, offsets) -> timeout ->
                 FKS.restoreOffsetForDataset(connector.getDatasetName(), offsets);
     }
 
     @AfterEach
     public void unregisterConnectors() {
-        FMod_FusekiKafkaSCG.activeDriver = FMod_FusekiKafkaSCG::hasActiveDriver;
+        FMod_FusekiKafkaSCG.ACTIVE_DRIVER.set(FMod_FusekiKafkaSCG::hasActiveDriver);
         FMod_FusekiKafkaSCG.prepareOffsetReset = FMod_FusekiKafkaSCG.COMPLETION_AWARE_RESET;
         registrations.forEach(r -> FKRegistry.get().unregister(r.getKey(), r.getValue()));
         registrations.clear();
@@ -110,7 +110,7 @@ public class TestFusekiKafkaSCG {
         when(stopped.getConsumerGroupId()).thenReturn("group");
         register(running);
         register(stopped);
-        FMod_FusekiKafkaSCG.activeDriver = "/matchingdataset"::equals;
+        FMod_FusekiKafkaSCG.ACTIVE_DRIVER.set("/matchingdataset"::equals);
 
         DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
         DataService mockDataService = mock(DataService.class);
