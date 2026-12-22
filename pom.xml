@@ -116,28 +116,28 @@
     <!-- Internal dependencies -->
     <dependency.rdf-abac>4.2.7</dependency.rdf-abac>
     <dependency.fuseki-kafka>3.4.4</dependency.fuseki-kafka>
-    <dependency.jena>6.3.0</dependency.jena>
+    <dependency.jena>6.4.0</dependency.jena>
     <dependency.graphql>0.12.4</dependency.graphql>
     <dependency.jwt-servlet-auth>5.0.0</dependency.jwt-servlet-auth>
     <dependency.smart-caches-core>1.12.3</dependency.smart-caches-core>
 
     <!-- External dependencies -->
-    <dependency.awaitility>4.4.0</dependency.awaitility>
+    <dependency.awaitility>4.4.1</dependency.awaitility>
     <dependency.caffeine>3.3.1</dependency.caffeine>
     <dependency.commons-codec>1.23.0</dependency.commons-codec>
     <dependency.commons-compress>1.28.0</dependency.commons-compress>
     <dependency.gson>2.15.0</dependency.gson>
-    <dependency.jackson>2.23.0</dependency.jackson>
-    <dependency.jackson3>3.3.0</dependency.jackson3>
+    <dependency.jackson>2.23.1</dependency.jackson>
+    <dependency.jackson3>3.3.1</dependency.jackson3>
     <dependency.bouncycastle>1.87</dependency.bouncycastle>
     <dependency.kafka>3.9.2</dependency.kafka>
     <dependency.kotlin>2.5.0</dependency.kotlin>
     <dependency.lz4>1.16.0</dependency.lz4>
-    <dependency.otel>1.69.0</dependency.otel>
+    <dependency.otel>1.69.1</dependency.otel>
 
     <!-- Logging dependencies -->
     <dependency.log4j2>2.26.1</dependency.log4j2>
-    <dependency.logback>1.6.8</dependency.logback>
+    <dependency.logback>1.6.10</dependency.logback>
     <dependency.slf4j>2.0.20</dependency.slf4j>
 
     <!-- Test dependencies -->
