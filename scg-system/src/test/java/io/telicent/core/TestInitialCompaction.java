@@ -1183,6 +1183,59 @@ public class TestInitialCompaction {
         assertEquals(indicatorBefore, FMod_InitialCompaction.findPreviousCompactionIndicator(dsg));
     }
 
+    /** Leaves the dataset withheld, as a restore that failed after replacing some of its stores does */
+    private static void withhold(DatasetGraphSwitchable dsg) {
+        RestoreMarkerStore.begin(dsg, "/test", "1");
+        RestoreMarkerStore.moduleStarted(dsg, "kafka");
+        RestoreMarkerStore.complete(dsg, false, "second connector's reset failed");
+        assertTrue(RestoreMarkerStore.quarantine(dsg).isPresent());
+    }
+
+    @Test
+    public void givenWithheldByIncompleteRestore_whenROCompaction_thenCompactsAndIngestStaysPaused() throws Exception {
+        // given
+        DatasetGraphSwitchable dsg = createTdb2DatasetWithData();
+        server = SmartCacheGraph.smartCacheGraphBuilder().port(0).add("test", dsg).build().start();
+        addMoreData(dsg);
+        withhold(dsg);
+        try {
+            List<String> calls = fakeIngestPause(() -> { }, true);
+
+            // when
+            String body = compactAndGetBody();
+
+            // then: compaction may still free space for a retry, but must not resume rewound ingest
+            assertTrue(Strings.CI.contains(body, "\"COMPACTED\""), body);
+            assertEquals(List.of("pause /test"), calls);
+            assertTrue(RestoreMarkerStore.quarantine(dsg).isPresent(), "Compaction does not release the dataset");
+            assertTrue(DatasetMaintenanceRegistry.ACTIVE_MAINTENANCE.isEmpty());
+        } finally {
+            RestoreMarkerStore.complete(dsg, true, null);
+        }
+    }
+
+    @Test
+    public void givenWithheldAndIngestNeverPauses_whenROCompaction_thenSkippedWithoutResuming() throws Exception {
+        // given
+        DatasetGraphSwitchable dsg = createTdb2DatasetWithData();
+        server = SmartCacheGraph.smartCacheGraphBuilder().port(0).add("test", dsg).build().start();
+        addMoreData(dsg);
+        withhold(dsg);
+        try {
+            List<String> calls = fakeIngestPause(() -> { }, false);
+
+            // when
+            String body = compactAndGetBody();
+
+            // then
+            assertTrue(Strings.CI.contains(body, "SKIPPED_LOCK_CONTENTION"), body);
+            assertEquals(List.of("pause /test"), calls);
+            assertTrue(DatasetMaintenanceRegistry.ACTIVE_MAINTENANCE.isEmpty());
+        } finally {
+            RestoreMarkerStore.complete(dsg, true, null);
+        }
+    }
+
     @Test
     public void givenWriterStillActive_whenROCompaction_thenSkippedAfterDrainTimeoutThenCompactsOnceItFinishes()
             throws Exception {
