@@ -22,6 +22,8 @@ import io.telicent.smart.cache.sources.Event;
 import io.telicent.smart.cache.sources.kafka.KafkaEventSource;
 import io.telicent.smart.cache.sources.kafka.RestoreKafkaSource;
 import io.telicent.smart.cache.sources.kafka.policies.KafkaReadPolicy;
+import io.telicent.smart.cache.sources.offsets.MemoryOffsetStore;
+import io.telicent.smart.cache.sources.offsets.OffsetStore;
 import org.apache.jena.fuseki.kafka.FKS;
 import org.apache.jena.kafka.common.FusekiOffsetStore;
 import org.apache.kafka.common.TopicPartition;
@@ -29,7 +31,10 @@ import org.apache.kafka.common.utils.Bytes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -99,6 +104,72 @@ class TestKafkaOffsetRestore {
             completion.get(5, TimeUnit.SECONDS);
             assertEquals(Map.of(new TopicPartition(TOPIC, 0), 42L), applied.get());
         }
+    }
+
+    /** Replaces the setup's source with one committing to the given offset store */
+    private void useSourceWithOffsetStore(OffsetStore store) throws Exception {
+        source.close();
+        source = new RestoreKafkaSource(Set.of(TOPIC), policy, store);
+        source.initialize();
+    }
+
+    private static String liveKey() {
+        return KafkaEventSource.externalOffsetStoreKey(TOPIC, 0, RestoreKafkaSource.CONSUMER_GROUP);
+    }
+
+    private void resetAndApply() throws Exception {
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var reset = KafkaOffsetRestore.prepare(CONNECTOR, offsets(TOPIC));
+            var completion = executor.submit(() -> reset.apply(Duration.ofSeconds(5)));
+            source.awaitRequest();
+            source.pollReset();
+            completion.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void restoredOffsetsAreSavedToDiskSoTheySurviveARestartBeforeTheFirstCommit(@TempDir Path directory)
+            throws Exception {
+        // A sync connector starts from its state file, which holds a newer position than the backup
+        File stateFile = directory.resolve("state.json").toFile();
+        var live = FusekiOffsetStore.builder().datasetName(CONNECTOR).consumerGroup(RestoreKafkaSource.CONSUMER_GROUP)
+                                    .stateFile(stateFile).build();
+        live.saveOffset(liveKey(), 99L);
+        live.flush();
+        useSourceWithOffsetStore(live);
+
+        resetAndApply();
+
+        // Read the state file afresh, as Fuseki Kafka does when it starts the connector after a restart
+        var afterRestart = FusekiOffsetStore.builder().datasetName(CONNECTOR)
+                                            .consumerGroup(RestoreKafkaSource.CONSUMER_GROUP)
+                                            .stateFile(stateFile).build();
+        assertEquals(42L, afterRestart.<Long>loadOffset(liveKey()));
+    }
+
+    @Test
+    void offsetsThatCannotBeSavedFailTheRestore() throws Exception {
+        useSourceWithOffsetStore(new MemoryOffsetStore() {
+            @Override
+            protected void flushInternal() {
+                throw new IllegalStateException("state file not writable");
+            }
+        });
+        var failure = assertThrows(java.util.concurrent.ExecutionException.class, this::resetAndApply);
+        assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertTrue(failure.getCause().getMessage().contains("could not be saved"), failure.getCause().getMessage());
+        assertTrue(failure.getCause().getMessage().contains("state file not writable"),
+                   failure.getCause().getMessage());
+    }
+
+    @Test
+    void sourceWithoutAnOffsetStoreIsRejectedBeforeMutation() throws Exception {
+        useSourceWithOffsetStore(null);
+        var failure = assertThrows(IllegalStateException.class,
+                                   () -> KafkaOffsetRestore.prepare(CONNECTOR, offsets(TOPIC)));
+        assertTrue(failure.getMessage().contains("no offset store"), failure.getMessage());
+        assertFalse(source.resetPending());
+        verify(policy, never()).resetOffsets(anyMap());
     }
 
     @Test

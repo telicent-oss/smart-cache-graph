@@ -20,8 +20,11 @@ import org.apache.jena.fuseki.kafka.FKS;
 import org.apache.jena.kafka.common.FusekiOffsetStore;
 import io.telicent.smart.cache.projectors.driver.ProjectorDriver;
 import io.telicent.smart.cache.sources.kafka.KafkaEventSource;
+import io.telicent.smart.cache.sources.offsets.OffsetStore;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.kafka.common.TopicPartition;
 
+import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
@@ -40,6 +43,12 @@ import java.util.concurrent.ConcurrentMap;
  * Their public reset method returns after enqueueing work. These versions acknowledge success by clearing the
  * pending-reset map before clearing the volatile in-progress flag; failure clears the flag but retains the map.
  * Enqueueing must hold the source's reset monitor, so its polling thread cannot process a half-enqueued request.
+ * <p>
+ * A reset only moves the consumer: the source's offset store, which is what a sync connector starts from after a
+ * restart, keeps the old offsets until the first batch after the restore is committed. So once every reset has been
+ * applied, this also saves the restored offsets to each source's offset store and flushes it to disk. Otherwise a
+ * restart before that first commit would resume from the pre-restore offsets and skip the events in between.
+ * </p>
  * Keep all private API access here and fail closed when that contract cannot be inspected. Replace this bridge
  * with a public completion API when the libraries provide one.
  */
@@ -48,72 +57,120 @@ public final class KafkaOffsetRestore {
 
     @FunctionalInterface
     public interface Prepared {
-        /** Requests all source resets and waits for application by their polling threads. */
+        /** Requests all source resets, waits for their polling threads to apply them, then saves the offsets. */
         void apply(Duration timeout);
     }
 
-    /** Validates initialized drivers, reset state, keys and topics without changing any offsets. */
+    /**
+     * Gets Fuseki Kafka's running drivers for a connector, keyed by its dataset name
+     *
+     * @param connector Connector's dataset name
+     * @return Running drivers, empty if there are none
+     * @throws IllegalStateException If Fuseki Kafka's drivers cannot be inspected
+     */
+    public static List<?> runningDrivers(String connector) {
+        try {
+            if (!(accessible(FKS.class.getDeclaredField("DRIVERS")).get(null) instanceof Map<?, ?> drivers)) {
+                throw new IllegalStateException("FKS.DRIVERS is not a map");
+            }
+            return drivers.get(connector) instanceof Collection<?> running ? List.copyOf(running) : List.of();
+        } catch (ReflectiveOperationException ex) {
+            throw new IllegalStateException("Cannot inspect Fuseki Kafka's running drivers for " + connector, ex);
+        }
+    }
+
+    /** Validates initialized drivers, reset state, offset stores, keys and topics without changing any offsets. */
     public static Prepared prepare(String connector, FusekiOffsetStore offsets) {
         try {
-            Field driversField = FKS.class.getDeclaredField("DRIVERS");
-            driversField.setAccessible(true);
-            if (!(driversField.get(null) instanceof Map<?, ?> drivers)
-                    || !(drivers.get(connector) instanceof Collection<?> running) || running.isEmpty()) {
-                throw new IllegalStateException("No running Kafka driver for " + connector);
-            }
-            List<KafkaEventSource<?, ?>> sources = new ArrayList<>();
+            List<KafkaEventSource<?, ?>> sources = runningSources(connector);
             Set<String> topics = new HashSet<>();
-            for (Object entry : List.copyOf(running)) {
-                if (!(entry instanceof ProjectorDriver<?, ?, ?> driver)
-                        || !(driver.getSource() instanceof KafkaEventSource<?, ?> source)) {
-                    throw new IllegalStateException("Kafka driver has no reset-capable source: " + connector);
-                }
-                if (!sources.contains(source)) {
-                    sources.add(source);
-                    topics.addAll(source.getTopics());
-                }
-            }
-            // Use exactly the pinned library's key decoding (including topics and groups containing hyphens).
-            var decoder = FKS.class.getDeclaredMethod("decodeExternalOffsets", FusekiOffsetStore.class, List.class);
-            decoder.setAccessible(true);
-            Object decoded = decoder.invoke(null, offsets, List.copyOf(topics));
-            if (!(decoded instanceof Map<?, ?> values) || values.isEmpty()) {
-                throw new IllegalArgumentException("No saved Kafka offsets to restore for " + connector);
-            }
-            Map<TopicPartition, Long> requested = new HashMap<>();
-            for (var entry : values.entrySet()) {
-                if (!(entry.getKey() instanceof TopicPartition partition)
-                        || !(entry.getValue() instanceof Long position) || position < 0) {
-                    throw new IllegalArgumentException("Invalid saved Kafka offset for " + connector);
-                }
-                requested.put(partition, position);
-            }
+            sources.forEach(source -> topics.addAll(source.getTopics()));
+            Map<TopicPartition, Long> requested = decode(connector, offsets, List.copyOf(topics));
             List<SourceReset> resets = new ArrayList<>();
             for (KafkaEventSource<?, ?> source : sources) {
-                Map<TopicPartition, Long> relevant = new HashMap<>();
-                requested.forEach((partition, position) -> {
-                    if (source.getTopics().contains(partition.topic())) {
-                        relevant.put(partition, position);
-                    }
-                });
-                if (relevant.isEmpty()) {
-                    throw new IllegalArgumentException("Saved Kafka offsets do not match source topics for " + connector);
-                }
-                resets.add(new SourceReset(source, Map.copyOf(relevant), connector));
+                resets.add(new SourceReset(source, offsetsFor(source, requested, connector), connector));
             }
-            return timeout -> {
-                if (timeout.isNegative() || timeout.isZero()) {
-                    throw new IllegalArgumentException("Kafka reset timeout must be positive");
-                }
-                long deadline = System.nanoTime() + timeout.toNanos();
-                resets.forEach(SourceReset::request);
-                resets.forEach(reset -> reset.await(deadline));
-            };
+            return timeout -> apply(resets, timeout);
         } catch (InvocationTargetException ex) {
             throw new IllegalArgumentException("Cannot decode saved Kafka offsets for " + connector, ex.getCause());
         } catch (ReflectiveOperationException ex) {
             throw new IllegalStateException("Kafka reset completion API is incompatible for " + connector, ex);
         }
+    }
+
+    private static void apply(List<SourceReset> resets, Duration timeout) {
+        if (timeout.isNegative() || timeout.isZero()) {
+            throw new IllegalArgumentException("Kafka reset timeout must be positive");
+        }
+        long deadline = System.nanoTime() + timeout.toNanos();
+        resets.forEach(SourceReset::request);
+        resets.forEach(reset -> reset.await(deadline));
+        resets.forEach(SourceReset::persist);
+    }
+
+    private static List<KafkaEventSource<?, ?>> runningSources(String connector) {
+        List<?> running = runningDrivers(connector);
+        if (running.isEmpty()) {
+            throw new IllegalStateException("No running Kafka driver for " + connector);
+        }
+        List<KafkaEventSource<?, ?>> sources = new ArrayList<>();
+        for (Object entry : running) {
+            if (!(entry instanceof ProjectorDriver<?, ?, ?> driver)
+                    || !(driver.getSource() instanceof KafkaEventSource<?, ?> source)) {
+                throw new IllegalStateException("Kafka driver has no reset-capable source: " + connector);
+            }
+            if (!sources.contains(source)) {
+                sources.add(source);
+            }
+        }
+        return sources;
+    }
+
+    private static Map<TopicPartition, Long> decode(String connector, FusekiOffsetStore offsets, List<String> topics)
+            throws ReflectiveOperationException {
+        // Use exactly the pinned library's key decoding (including topics and groups containing hyphens).
+        var decoder = accessible(FKS.class.getDeclaredMethod("decodeExternalOffsets", FusekiOffsetStore.class,
+                                                             List.class));
+        if (!(decoder.invoke(null, offsets, topics) instanceof Map<?, ?> values) || values.isEmpty()) {
+            throw new IllegalArgumentException("No saved Kafka offsets to restore for " + connector);
+        }
+        Map<TopicPartition, Long> requested = new HashMap<>();
+        for (var entry : values.entrySet()) {
+            if (!(entry.getKey() instanceof TopicPartition partition)
+                    || !(entry.getValue() instanceof Long position) || position < 0) {
+                throw new IllegalArgumentException("Invalid saved Kafka offset for " + connector);
+            }
+            requested.put(partition, position);
+        }
+        return requested;
+    }
+
+    private static Map<TopicPartition, Long> offsetsFor(KafkaEventSource<?, ?> source,
+                                                        Map<TopicPartition, Long> requested, String connector) {
+        Map<TopicPartition, Long> relevant = new HashMap<>();
+        requested.forEach((partition, position) -> {
+            if (source.getTopics().contains(partition.topic())) {
+                relevant.put(partition, position);
+            }
+        });
+        if (relevant.isEmpty()) {
+            throw new IllegalArgumentException("Saved Kafka offsets do not match source topics for " + connector);
+        }
+        return Map.copyOf(relevant);
+    }
+
+    /**
+     * Makes a private member of the pinned Fuseki Kafka libraries accessible
+     * <p>
+     * They offer no public way to find their running drivers, decode their saved offsets, tell when a requested reset
+     * has been applied, or reach a source's offset store, all of which a restore needs. Every caller checks the
+     * member's type before relying on it and fails closed if it has changed.
+     * </p>
+     */
+    @SuppressWarnings("java:S3011")
+    private static <T extends AccessibleObject> T accessible(T member) {
+        member.setAccessible(true);
+        return member;
     }
 
     private static final class SourceReset {
@@ -123,19 +180,18 @@ public final class KafkaOffsetRestore {
         private final Field inProgress;
         private final Field firstRun;
         private final ConcurrentMap<?, ?> pending;
+        private final OffsetStore store;
+        private final String consumerGroup;
 
         SourceReset(KafkaEventSource<?, ?> source, Map<TopicPartition, Long> offsets, String connector)
                 throws ReflectiveOperationException {
             this.source = source;
             this.offsets = offsets;
             this.connector = connector;
-            inProgress = KafkaEventSource.class.getDeclaredField("resetInProgress");
-            firstRun = KafkaEventSource.class.getDeclaredField("firstRun");
-            Field pendingField = KafkaEventSource.class.getDeclaredField("delayedOffsetResets");
+            inProgress = accessible(KafkaEventSource.class.getDeclaredField("resetInProgress"));
+            firstRun = accessible(KafkaEventSource.class.getDeclaredField("firstRun"));
+            Field pendingField = accessible(KafkaEventSource.class.getDeclaredField("delayedOffsetResets"));
             var applyReset = KafkaEventSource.class.getDeclaredMethod("performOffsetReset", Map.class);
-            inProgress.setAccessible(true);
-            firstRun.setAccessible(true);
-            pendingField.setAccessible(true);
             if (inProgress.getType() != boolean.class || !Modifier.isVolatile(inProgress.getModifiers())
                     || firstRun.getType() != boolean.class || Modifier.isStatic(firstRun.getModifiers())
                     || !Modifier.isSynchronized(applyReset.getModifiers())
@@ -144,6 +200,18 @@ public final class KafkaOffsetRestore {
                 throw new IllegalStateException("Unsupported Kafka reset completion state for " + connector);
             }
             pending = map;
+            // The same store and key the source itself commits to, so a restart starts from what is saved here
+            if (!(accessible(KafkaEventSource.class.getDeclaredField("externalOffsetStore"))
+                    .get(source) instanceof OffsetStore offsetStore)) {
+                throw new IllegalStateException("Kafka connector " + connector + " has no offset store, so its "
+                                                        + "restored offsets could not survive a restart");
+            }
+            if (!(accessible(KafkaEventSource.class.getDeclaredField("consumerGroup"))
+                    .get(source) instanceof String group) || StringUtils.isBlank(group)) {
+                throw new IllegalStateException("Unsupported Kafka consumer group state for " + connector);
+            }
+            store = offsetStore;
+            consumerGroup = group;
             validateIdle();
         }
 
@@ -191,7 +259,7 @@ public final class KafkaOffsetRestore {
                     throw new IllegalStateException("Timed out waiting for Kafka reset completion for " + connector);
                 }
                 try {
-                    Thread.sleep(Math.min(10, Math.max(1, Duration.ofNanos(remaining).toMillis())));
+                    Thread.sleep(Math.clamp(Duration.ofNanos(remaining).toMillis(), 1L, 10L));
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException("Interrupted waiting for Kafka reset completion for " + connector, ex);
@@ -199,6 +267,25 @@ public final class KafkaOffsetRestore {
             }
             if (!pending.isEmpty()) {
                 throw new IllegalStateException("Kafka polling thread failed to apply offsets for " + connector);
+            }
+        }
+
+        /**
+         * Saves the applied offsets as the source's committed position and flushes them to disk
+         * <p>
+         * Ingest is paused throughout a restore, and the reset discarded any commits it had queued, so the polling
+         * thread does not write this store concurrently.
+         * </p>
+         */
+        void persist() {
+            try {
+                offsets.forEach((partition, position) -> store.saveOffset(
+                        KafkaEventSource.externalOffsetStoreKey(partition.topic(), partition.partition(),
+                                                                consumerGroup), position));
+                store.flush();
+            } catch (RuntimeException ex) {
+                throw new IllegalStateException("Kafka offsets for " + connector + " were reset but could not be "
+                                                        + "saved, so a restart would lose them: " + ex.getMessage(), ex);
             }
         }
     }

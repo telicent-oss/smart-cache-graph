@@ -149,7 +149,16 @@ paused. `KAFKA_RESTORE_RESET_TIMEOUT` sets the positive ISO-8601 timeout (defaul
 pinned Kafka libraries expose no public completion API, so a compatibility bridge checks their
 reset state; if that state is incompatible after a library upgrade, restore refuses before requesting
 any offsets. Enqueueing shares the polling thread's reset lock, preventing acknowledgement of a
-partially enqueued request. The bridge has regression tests against the real Kafka source reset state machine.
+partially enqueued request. The bridge's tests drive the real Kafka source's reset logic, but stand in for its
+read policy and Kafka consumer.
+
+A reset only moves the Kafka consumer, while a connector that syncs from its state file restarts from
+the offsets saved there. So once every reset has been applied, restore also saves the backup's offsets
+to each connector's offset store and writes its state file. A restart before the first post-restore
+commit then resumes from the backup's offsets, not the newer pre-restore ones. If the offsets can't be
+saved, the Kafka module fails after its resets, so the dataset stays withheld with ingest paused until a
+successful retry. A restore also needs each connector's source to have an offset store; Fuseki Kafka
+always provides one. The offsets committed to the Kafka consumer group itself are not changed.
 
 Restore markers are written to a temporary file, flushed, atomically replaced, and their directory
 synced before irreversible work starts. A failed write propagates and preserves the previous record.

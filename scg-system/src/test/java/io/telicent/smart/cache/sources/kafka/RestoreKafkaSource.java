@@ -18,6 +18,8 @@ package io.telicent.smart.cache.sources.kafka;
 
 import io.telicent.smart.cache.payloads.RdfPayload;
 import io.telicent.smart.cache.sources.kafka.policies.KafkaReadPolicy;
+import io.telicent.smart.cache.sources.offsets.MemoryOffsetStore;
+import io.telicent.smart.cache.sources.offsets.OffsetStore;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.MockConsumer;
@@ -37,9 +39,17 @@ import static org.mockito.Mockito.mock;
 /** Real KafkaEventSource reset state machine with network-free consumer/admin clients. */
 public final class RestoreKafkaSource extends KafkaEventSource<Bytes, RdfPayload> {
     private MockConsumer<Bytes, RdfPayload> mockConsumer;
+    /** Consumer group the source commits under, and so the group in its offset store keys */
+    public static final String CONSUMER_GROUP = "restore-tests";
+
     public RestoreKafkaSource(Set<String> topics, KafkaReadPolicy<Bytes, RdfPayload> policy) {
-        super("localhost:9092", topics, "restore-tests", "keyDeserializer", "valueDeserializer", 100,
-              policy, false, true, null, Duration.ofMinutes(1), new Properties());
+        this(topics, policy, new MemoryOffsetStore());
+    }
+
+    /** As Fuseki Kafka builds its sources: committing to an external offset store, which may be {@code null} */
+    public RestoreKafkaSource(Set<String> topics, KafkaReadPolicy<Bytes, RdfPayload> policy, OffsetStore offsets) {
+        super("localhost:9092", topics, CONSUMER_GROUP, "keyDeserializer", "valueDeserializer", 100,
+              policy, false, true, offsets, Duration.ofMinutes(1), new Properties());
         mockConsumer.subscribe(topics);
     }
 
