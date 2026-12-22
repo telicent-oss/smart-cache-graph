@@ -27,6 +27,7 @@ import org.apache.jena.fuseki.server.Endpoint;
 import org.apache.jena.kafka.KConnectorDesc;
 import org.apache.jena.kafka.common.FusekiOffsetStore;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 
@@ -61,10 +62,80 @@ public class TestFusekiKafkaSCG {
         registrations.add(Map.entry(topicList, connector));
     }
 
+    /**
+     * These tests register connectors without starting them, so Fuseki Kafka has no drivers for them; treat every
+     * connector as running unless a test says otherwise
+     */
+    @BeforeEach
+    public void treatConnectorsAsRunning() {
+        FMod_FusekiKafkaSCG.activeDriver = name -> true;
+        FMod_FusekiKafkaSCG.prepareOffsetReset = (connector, offsets) -> timeout ->
+                FKS.restoreOffsetForDataset(connector.getDatasetName(), offsets);
+    }
+
     @AfterEach
     public void unregisterConnectors() {
+        FMod_FusekiKafkaSCG.activeDriver = FMod_FusekiKafkaSCG::hasActiveDriver;
+        FMod_FusekiKafkaSCG.prepareOffsetReset = FMod_FusekiKafkaSCG.COMPLETION_AWARE_RESET;
         registrations.forEach(r -> FKRegistry.get().unregister(r.getKey(), r.getValue()));
         registrations.clear();
+    }
+
+    /** Writes a valid saved Kafka state for a connector, as a backup would hold it */
+    private static void writeState(Path dir, String fileName, String datasetName) throws IOException {
+        File stateFile = new File(dir.toString(), fileName);
+        assertTrue(stateFile.createNewFile());
+        stateFile.deleteOnExit();
+        FusekiOffsetStore store = FusekiOffsetStore.builder()
+                                                   .stateFile(stateFile)
+                                                   .datasetName(datasetName)
+                                                   .consumerGroup("group")
+                                                   .build();
+        store.saveOffset(KafkaEventSource.externalOffsetStoreKey("knowledge-lab-v2", 0, "group"), 2227);
+        store.close();
+    }
+
+    @Test
+    public void test_restoreKafka_connectorWithoutRunningDriver_failsBeforeAnyReset() throws IOException {
+        // given: two connectors with valid saved state, but only the first has a running driver
+        Path tempDir = Files.createTempDirectory("test_restore_no_driver");
+        tempDir.toFile().deleteOnExit();
+        writeState(tempDir, "matchingdataset.json", "/matchingdataset");
+        writeState(tempDir, "matchingdataset_upload.json", "/matchingdataset");
+        KConnectorDesc running = mock(KConnectorDesc.class);
+        when(running.getDatasetName()).thenReturn("/matchingdataset");
+        when(running.getConsumerGroupId()).thenReturn("group");
+        KConnectorDesc stopped = mock(KConnectorDesc.class);
+        when(stopped.getDatasetName()).thenReturn("/matchingdataset/upload");
+        when(stopped.getConsumerGroupId()).thenReturn("group");
+        register(running);
+        register(stopped);
+        FMod_FusekiKafkaSCG.activeDriver = "/matchingdataset"::equals;
+
+        DataAccessPoint mockDataAccessPoint = mock(DataAccessPoint.class);
+        DataService mockDataService = mock(DataService.class);
+        when(mockDataAccessPoint.getDataService()).thenReturn(mockDataService);
+        Endpoint mockEndpoint = mock(Endpoint.class);
+        when(mockEndpoint.getName()).thenReturn("upload");
+        when(mockDataService.getEndpoints()).thenReturn(List.of(mockEndpoint));
+        when(mockDataAccessPoint.getName()).thenReturn("/matchingdataset");
+
+        try (MockedStatic<FKS> fks = mockStatic(FKS.class)) {
+            // when
+            ObjectNode node = OBJECT_MAPPER.createObjectNode();
+            cut.restoreKafka(mockDataAccessPoint, tempDir.toString(), node);
+
+            // then: nothing was reset, not even the connector that is running, and the module failed
+            fks.verify(() -> FKS.restoreOffsetForDataset(any(), any()), never());
+            assertFalse(node.path("success").asBoolean(true), node.toString());
+            assertTrue(node.path("reason").asText().contains("no running driver"), node.toString());
+        }
+    }
+
+    @Test
+    public void test_hasActiveDriver_readsFusekiKafkasDrivers() {
+        // Fails closed (throws) if Fuseki Kafka's driver map can no longer be read, e.g. after a library upgrade
+        assertFalse(FMod_FusekiKafkaSCG.hasActiveDriver("/no-connector-for-this-dataset"));
     }
 
     @Test
@@ -273,6 +344,7 @@ public class TestFusekiKafkaSCG {
         assertFalse(node.isEmpty());
         assertTrue(node.has(dataset));
         assertTrue(node.get(dataset).isEmpty());
+        assertTrue(node.path("success").asBoolean(false), "No connectors means nothing failed");
     }
 
     @Test
@@ -297,6 +369,7 @@ public class TestFusekiKafkaSCG {
         assertFalse(node.isEmpty());
         assertTrue(node.has(dataset));
         assertTrue(node.get(dataset).isEmpty());
+        assertTrue(node.path("success").asBoolean(false), "No connectors means nothing failed");
     }
 
 
@@ -334,6 +407,8 @@ public class TestFusekiKafkaSCG {
         assertFalse(entryNode.get("success").asBoolean());
         assertTrue(entryNode.has("reason"));
         assertTrue(entryNode.get("reason").asText().startsWith("Unable to restore Kafka for dataset"));
+        assertFalse(node.path("success").asBoolean(true), "A connector that failed fails the module");
+        assertEquals(entryNode.get("reason").asText(), node.path("reason").asText());
     }
 
     @Test
@@ -380,6 +455,7 @@ public class TestFusekiKafkaSCG {
 
         // then
         assertFalse(node.isEmpty());
+        assertTrue(node.path("success").asBoolean(false));
         assertTrue(node.has("/matchingdataset"));
         assertTrue(node.get("/matchingdataset").isArray());
         JsonNode listNode = node.get("/matchingdataset");
@@ -429,6 +505,7 @@ public class TestFusekiKafkaSCG {
 
         // then
         assertFalse(node.isEmpty());
+        assertTrue(node.path("success").asBoolean(false));
         assertTrue(node.has("/matchingdataset"));
         assertTrue(node.get("/matchingdataset").isArray());
         JsonNode listNode = node.get("/matchingdataset");
@@ -500,6 +577,7 @@ public class TestFusekiKafkaSCG {
 
         // then
         assertFalse(node.isEmpty());
+        assertTrue(node.path("success").asBoolean(false));
         assertTrue(node.has("/matchingdataset"));
         assertTrue(node.get("/matchingdataset").isArray());
         JsonNode listNode = node.get("/matchingdataset");
@@ -567,6 +645,7 @@ public class TestFusekiKafkaSCG {
 
         // then
         assertFalse(node.isEmpty());
+        assertTrue(node.path("success").asBoolean(false));
         assertTrue(node.has("/matchingdataset"));
         assertTrue(node.get("/matchingdataset").isArray());
         JsonNode listNode = node.get("/matchingdataset");
