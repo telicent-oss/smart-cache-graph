@@ -24,10 +24,16 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.LinkOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
@@ -151,7 +157,10 @@ public final class RestoreMarkerStore {
         if (dsg == null) {
             return;
         }
-        MARKERS.computeIfPresent(dsg, (key, current) -> {
+        MARKERS.compute(dsg, (key, current) -> {
+            if (current == null) {
+                throw new IllegalStateException("No restore marker exists before starting " + module);
+            }
             final RestoreMarker marker = current.withModuleStarted(module);
             if (marker != current) {
                 write(key, marker);
@@ -190,27 +199,37 @@ public final class RestoreMarkerStore {
         if (dsg == null) {
             return;
         }
+        AtomicReference<RuntimeException> failure = new AtomicReference<>();
         MARKERS.compute(dsg, (key, current) -> {
             if (current == null) {
                 return null;
             }
             if (success) {
-                if (current.quarantines()) {
-                    LOG.info("[RESTORE] Dataset {} has been restored successfully and is no longer withheld from "
-                                     + "service", current.datasetName());
+                try {
+                    delete(key);
+                    return null;
+                } catch (RuntimeException ex) {
+                    failure.set(ex);
+                    // A durable completion could not be established. Keep admission and ingest closed in this JVM;
+                    // the prior marker on disk also withholds the dataset on restart.
+                    return current.ended(RestoreMarker.State.INCOMPLETE, ex.getMessage());
                 }
-                delete(key);
-                return null;
             }
-            // Data is withheld if it has been quarantined or only partially restored. Only a restore that is known to
-            // have changed nothing is merely a record.
             final boolean inconsistent = current.quarantines() || !current.changedNothing();
-            final RestoreMarker.State state =
-                    inconsistent ? RestoreMarker.State.INCOMPLETE : RestoreMarker.State.FAILED;
-            final RestoreMarker marker = current.ended(state, reason);
-            write(key, marker);
+            final RestoreMarker marker = current.ended(inconsistent ? RestoreMarker.State.INCOMPLETE
+                                                                   : RestoreMarker.State.FAILED, reason);
+            try {
+                write(key, marker);
+            } catch (RuntimeException ex) {
+                failure.set(ex);
+            }
+            // Even if disk is unavailable, preserve quarantine in memory. Atomic writes leave the previous durable
+            // IN_PROGRESS/INCOMPLETE marker intact, so a restart cannot release it either.
             return marker;
         });
+        if (failure.get() != null) {
+            throw failure.get();
+        }
     }
 
     /**
@@ -226,7 +245,16 @@ public final class RestoreMarkerStore {
         if (dsg == null) {
             return;
         }
-        final Optional<RestoreMarker> found = read(dsg);
+        final Optional<RestoreMarker> found;
+        try {
+            found = read(dsg);
+        } catch (RuntimeException ex) {
+            RestoreMarker unknown = RestoreMarker.starting(RestoreMarker.State.INCOMPLETE, datasetName, "")
+                    .ended(RestoreMarker.State.INCOMPLETE, "Cannot read the restore marker: " + ex.getMessage());
+            MARKERS.put(dsg, unknown);
+            LOG.error("[RESTORE] Withholding {} because its restore marker cannot be read", datasetName, ex);
+            return;
+        }
         if (found.isEmpty()) {
             MARKERS.remove(dsg);
             return;
@@ -236,7 +264,11 @@ public final class RestoreMarkerStore {
             marker = marker.ended(RestoreMarker.State.INCOMPLETE,
                                   "The service stopped while this restore was running, so the dataset may have had "
                                           + "some of its stores restored and not others");
-            write(dsg, marker);
+            try {
+                write(dsg, marker);
+            } catch (RuntimeException ex) {
+                LOG.error("[RESTORE] Could not persist recovery status for {}; keeping it quarantined", datasetName, ex);
+            }
         }
         MARKERS.put(dsg, marker);
         if (marker.quarantines()) {
@@ -292,28 +324,35 @@ public final class RestoreMarkerStore {
 
     private static Optional<RestoreMarker> read(DatasetGraphSwitchable dsg) {
         final File file = markerFile(dsg);
-        if (file == null || !file.isFile()) {
+        if (file == null) {
             return Optional.empty();
+        }
+        try {
+            if (!Files.readAttributes(file.toPath(), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS)
+                      .isRegularFile()) {
+                throw new IllegalStateException("Restore marker is not a regular file: " + file);
+            }
+        } catch (NoSuchFileException ex) {
+            return Optional.empty();
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Cannot inspect restore marker " + file, ex);
         }
         final Properties properties = new Properties();
         try (InputStream input = new FileInputStream(file)) {
             properties.load(input);
         } catch (IOException e) {
-            LOG.error("[RESTORE] Failed to read the restore marker {}", file, e);
-            return Optional.empty();
+            throw new UncheckedIOException("Cannot read restore marker " + file, e);
         }
         final String state = properties.getProperty(STATE);
         final String dataset = properties.getProperty(DATASET);
         if (state == null || dataset == null) {
-            LOG.error("[RESTORE] Ignoring the malformed restore marker {}", file);
-            return Optional.empty();
+            throw new IllegalStateException("Malformed restore marker " + file);
         }
         final RestoreMarker.State parsed;
         try {
             parsed = RestoreMarker.State.valueOf(state);
         } catch (IllegalArgumentException e) {
-            LOG.error("[RESTORE] Ignoring the restore marker {}, which has an unknown state {}", file, state);
-            return Optional.empty();
+            throw new IllegalStateException("Unknown restore marker state " + state + " in " + file, e);
         }
         return Optional.of(new RestoreMarker(parsed, dataset, properties.getProperty(BACKUP_ID, ""),
                                              properties.getProperty(STARTED_AT, ""),
@@ -357,30 +396,60 @@ public final class RestoreMarkerStore {
         if (marker.reason() != null) {
             properties.setProperty(REASON, marker.reason());
         }
-        try (FileOutputStream output = new FileOutputStream(file)) {
-            properties.store(output, "Smart Cache Graph restore status - a dataset with this file may be mid-restore");
-            output.flush();
-            output.getFD().sync();
-        } catch (IOException e) {
-            LOG.error("[RESTORE] Failed to write the restore marker {}; an interrupted restore of {} will not be "
-                              + "detected on the next startup", file, marker.datasetName(), e);
-            return;
+        Path temporary = null;
+        try {
+            temporary = Files.createTempFile(file.toPath().getParent(), ".restore-status-", ".tmp");
+            try (FileOutputStream output = new FileOutputStream(temporary.toFile())) {
+                properties.store(output, "Smart Cache Graph restore status");
+                output.flush();
+                output.getFD().sync();
+            }
+            // Never truncate the previous record. If atomic replacement is unsupported, fail before store mutation.
+            atomicReplace.replace(temporary, file.toPath());
+            syncDirectory(file.getParentFile());
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Cannot persist restore marker " + file, ex);
+        } finally {
+            if (temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException ex) {
+                    LOG.warn("[RESTORE] Cannot remove temporary marker {}", temporary, ex);
+                }
+            }
         }
-        syncDirectory(file.getParentFile());
     }
+
+    @FunctionalInterface
+    interface AtomicReplace {
+        void replace(Path source, Path destination) throws IOException;
+    }
+
+    static final AtomicReplace ATOMIC_REPLACE = (source, destination) ->
+            Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    static AtomicReplace atomicReplace = ATOMIC_REPLACE;
 
     private static void delete(DatasetGraphSwitchable dsg) {
         final File file = markerFile(dsg);
         if (file == null) {
             return;
         }
+        final boolean deleted;
         try {
-            if (Files.deleteIfExists(file.toPath())) {
-                syncDirectory(file.getParentFile());
-            }
+            deleted = Files.deleteIfExists(file.toPath());
         } catch (IOException e) {
-            LOG.error("[RESTORE] Failed to remove the restore marker {}; the dataset may be withheld from service "
-                              + "after a restart even though its restore succeeded", file, e);
+            throw new UncheckedIOException("Cannot remove restore marker " + file, e);
+        }
+        if (deleted) {
+            try {
+                syncDirectory(file.getParentFile());
+            } catch (IOException e) {
+                // The marker is gone, so a restart already releases the dataset; failing here would only withhold it
+                // in this JVM. At worst a power failure brings the marker back, which withholds a good dataset: the
+                // safe direction.
+                LOG.warn("Removed restore marker {}, but could not force its removal to disk: {}", file,
+                         e.getMessage());
+            }
         }
     }
 
@@ -390,15 +459,12 @@ public final class RestoreMarkerStore {
      *
      * @param directory Directory
      */
-    private static void syncDirectory(File directory) {
+    private static void syncDirectory(File directory) throws IOException {
         if (directory == null) {
             return;
         }
         try (FileChannel channel = FileChannel.open(directory.toPath(), StandardOpenOption.READ)) {
             channel.force(true);
-        } catch (IOException e) {
-            // Not every platform allows a directory to be opened for this, and the marker itself is already written
-            LOG.debug("Could not sync the directory {}", directory, e);
         }
     }
 

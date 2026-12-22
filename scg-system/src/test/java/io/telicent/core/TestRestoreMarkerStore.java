@@ -31,6 +31,9 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import java.io.UncheckedIOException;
 
 /**
  * Tests the durable record of a restore that a dataset carries while it is being restored.
@@ -57,6 +60,7 @@ class TestRestoreMarkerStore {
 
     @AfterEach
     void cleanup() {
+        RestoreMarkerStore.atomicReplace = RestoreMarkerStore.ATOMIC_REPLACE;
         RestoreMarkerStore.MARKERS.clear();
     }
 
@@ -235,13 +239,63 @@ class TestRestoreMarkerStore {
     }
 
     @Test
-    void givenMalformedMarker_whenStartingUp_thenItIsIgnored() throws IOException {
+    void givenMalformedMarker_whenStartingUp_thenItIsQuarantined() throws IOException {
         Files.writeString(markerPath(), "not a marker");
 
         restart();
 
-        assertTrue(RestoreMarkerStore.quarantine(dataset).isEmpty(),
-                   "A marker that cannot be understood must not wedge a dataset");
+        assertTrue(RestoreMarkerStore.quarantine(dataset).isPresent(),
+                   "An unreadable recovery record cannot prove that the stores are consistent");
+    }
+
+    @Test
+    void failedInitialMarkerWritePreventsRestoreStart() throws IOException {
+        RestoreMarkerStore.atomicReplace = (source, destination) -> { throw new IOException("marker disk unavailable"); };
+        assertThrows(UncheckedIOException.class, () -> RestoreMarkerStore.begin(dataset, DATASET_NAME, "14"));
+        assertTrue(RestoreMarkerStore.marker(dataset).isEmpty());
+        assertFalse(markerFileExists());
+        assertNoTemporaryMarkers();
+    }
+
+    @Test
+    void failedStartedMarkerWritePreservesThePreviousDurableRecord() throws IOException {
+        RestoreMarkerStore.begin(dataset, DATASET_NAME, "14");
+        byte[] previous = Files.readAllBytes(markerPath());
+        RestoreMarkerStore.atomicReplace = (source, destination) -> { throw new IOException("marker disk unavailable"); };
+        assertThrows(UncheckedIOException.class, () -> RestoreMarkerStore.moduleStarted(dataset, "kafka"));
+        assertArrayEquals(previous, Files.readAllBytes(markerPath()));
+        assertTrue(RestoreMarkerStore.marker(dataset).orElseThrow().startedModules().isEmpty());
+        assertNoTemporaryMarkers();
+        restart();
+        assertTrue(RestoreMarkerStore.quarantine(dataset).isPresent(), "Recovery must remain closed even if its write fails");
+    }
+
+    @Test
+    void failedFinalMarkerWriteKeepsQuarantineInMemoryAndAcrossRestart() throws IOException {
+        RestoreMarkerStore.begin(dataset, DATASET_NAME, "14");
+        RestoreMarkerStore.moduleStarted(dataset, "kafka");
+        byte[] previous = Files.readAllBytes(markerPath());
+        RestoreMarkerStore.atomicReplace = (source, destination) -> { throw new IOException("marker disk unavailable"); };
+        assertThrows(UncheckedIOException.class, () -> RestoreMarkerStore.complete(dataset, false, "partial reset"));
+        assertTrue(RestoreMarkerStore.quarantine(dataset).isPresent());
+        assertArrayEquals(previous, Files.readAllBytes(markerPath()));
+        assertNoTemporaryMarkers();
+        restart();
+        assertTrue(RestoreMarkerStore.quarantine(dataset).isPresent());
+        assertTrue(RestoreMarkerStore.marker(dataset).orElseThrow().unfinishedModules().contains("kafka"));
+    }
+
+    @Test
+    void markerDirectoryCannotReleaseQuarantineOnStartup() throws IOException {
+        Files.createDirectory(markerPath());
+        restart();
+        assertTrue(RestoreMarkerStore.quarantine(dataset).isPresent());
+    }
+
+    private void assertNoTemporaryMarkers() throws IOException {
+        try (var files = Files.list(markerPath().getParent())) {
+            assertFalse(files.anyMatch(path -> path.getFileName().toString().startsWith(".restore-status-")));
+        }
     }
 
     @Test
