@@ -65,15 +65,16 @@ public final class KafkaOffsetRestore {
      * Gets Fuseki Kafka's running drivers for a connector, keyed by its dataset name
      *
      * @param connector Connector's dataset name
-     * @return Running drivers, empty if there are none
+     * @return Running drivers, empty if there are none; typed as {@code Object}, as callers must check each one's
+     * type before relying on it
      * @throws IllegalStateException If Fuseki Kafka's drivers cannot be inspected
      */
-    public static List<?> runningDrivers(String connector) {
+    public static List<Object> runningDrivers(String connector) {
         try {
             if (!(accessible(FKS.class.getDeclaredField("DRIVERS")).get(null) instanceof Map<?, ?> drivers)) {
                 throw new IllegalStateException("FKS.DRIVERS is not a map");
             }
-            return drivers.get(connector) instanceof Collection<?> running ? List.copyOf(running) : List.of();
+            return drivers.get(connector) instanceof Collection<?> running ? List.<Object>copyOf(running) : List.of();
         } catch (ReflectiveOperationException ex) {
             throw new IllegalStateException("Cannot inspect Fuseki Kafka's running drivers for " + connector, ex);
         }
@@ -109,7 +110,7 @@ public final class KafkaOffsetRestore {
     }
 
     private static List<KafkaEventSource<?, ?>> runningSources(String connector) {
-        List<?> running = runningDrivers(connector);
+        List<Object> running = runningDrivers(connector);
         if (running.isEmpty()) {
             throw new IllegalStateException("No running Kafka driver for " + connector);
         }
