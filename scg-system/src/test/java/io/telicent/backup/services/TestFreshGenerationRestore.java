@@ -124,6 +124,8 @@ class TestFreshGenerationRestore {
         FMod_FusekiKafkaSCG.prepareOffsetReset = FMod_FusekiKafkaSCG.COMPLETION_AWARE_RESET;
         BackupUtils.dirBackups = originalBackupDir;
         DatasetBackupService.ingestPause = originalIngestPause;
+        RestoreDiskSpace.usableSpace = RestoreDiskSpace.FILE_SYSTEM_SPACE;
+        RestoreDiskSpace.sameFileSystem = RestoreDiskSpace.FILE_STORES;
         DatasetBackupService.deRegisterMethods("kafka");
         RestoreMarkerStore.complete(dataset, true, null);
         dataset.close();
@@ -140,6 +142,184 @@ class TestFreshGenerationRestore {
         var claim = DatasetMaintenanceRegistry.begin(dataset, "/test",
                 DatasetMaintenanceRegistry.MaintenanceOperation.RESTORE).orElseThrow();
         DatasetMaintenanceRegistry.end(claim);
+    }
+
+    @Test
+    void insufficientSpaceRejectsRestoreBeforePausingIngestOrCreatingAGeneration() throws Exception {
+        var old = dataset.get();
+        RestoreDiskSpace.usableSpace = path -> 0;
+        DatasetBackupService.ingestPause = mock(DatasetIngestPause.class);
+        var response = OBJECT_MAPPER.createObjectNode();
+        assertFalse(service.restoreDataset(backup.toString(), "test", response));
+        assertFalse(response.path("test").path("success").asBoolean(true));
+        assertTrue(response.path("test").path("reason").asText().contains("Insufficient disk space"));
+        verifyNoInteractions(DatasetBackupService.ingestPause);
+        assertLiveStoreUnchanged(old);
+    }
+
+    @Test
+    void inabilityToMeasureSpaceRejectsRestoreWithoutChangingLiveData() throws Exception {
+        var old = dataset.get();
+        RestoreDiskSpace.usableSpace = path -> { throw new IOException("disk unavailable"); };
+        var response = OBJECT_MAPPER.createObjectNode();
+        assertFalse(service.restoreDataset(backup.toString(), "test", response));
+        assertTrue(response.path("test").path("reason").asText().contains("disk unavailable"));
+        assertLiveStoreUnchanged(old);
+    }
+
+    @Test
+    void insufficientSpaceBeforeRollbackTakesNoBackup() throws Exception {
+        BackupUtils.dirBackups = backup.getParent().toString();
+        service = spy(service);
+        RestoreDiskSpace.usableSpace = path -> 0;
+        var old = dataset.get();
+        var response = OBJECT_MAPPER.createObjectNode();
+        service.restoreDatasets("1", response);
+        assertFalse(response.path("success").asBoolean(true));
+        assertFalse(response.path("backup-success").asBoolean(true));
+        assertFalse(response.has("rollback-point-backup-id"));
+        assertTrue(response.path("reason").asText().contains("no rollback point was taken"));
+        verify(service, never()).backupDatasets(any(), any());
+        assertLiveStoreUnchanged(old);
+    }
+
+    @Test
+    void spaceConsumedByRollbackPointIsDetectedBeforeLoading() throws Exception {
+        BackupUtils.dirBackups = backup.getParent().toString();
+        service = spy(service);
+        AtomicInteger checks = new AtomicInteger();
+        AtomicBoolean rollbackDone = new AtomicBoolean();
+        RestoreDiskSpace.usableSpace = path -> {
+            checks.incrementAndGet();
+            return rollbackDone.get() ? 0 : Long.MAX_VALUE;
+        };
+        doAnswer(call -> {
+            call.<com.fasterxml.jackson.databind.node.ObjectNode>getArgument(1).put("backup-id", "2");
+            rollbackDone.set(true);
+            return null;
+        }).when(service).backupDatasets(any(), any());
+        var old = dataset.get();
+        var response = OBJECT_MAPPER.createObjectNode();
+        service.restoreDatasets("1", response);
+        assertFalse(response.path("success").asBoolean(true), response.toString());
+        assertEquals("2", response.path("rollback-point-backup-id").asText());
+        // Before the rollback point: its own filesystem, then the dataset's; after it: the dataset's again
+        assertEquals(3, checks.get());
+        assertLiveStoreUnchanged(old);
+    }
+
+    @Test
+    void sufficientSpacePassesBothChecksAndCompletesRestore() throws Exception {
+        BackupUtils.dirBackups = backup.getParent().toString();
+        service = spy(service);
+        AtomicInteger checks = new AtomicInteger();
+        RestoreDiskSpace.usableSpace = path -> {
+            checks.incrementAndGet();
+            return Long.MAX_VALUE;
+        };
+        doAnswer(call -> {
+            call.<com.fasterxml.jackson.databind.node.ObjectNode>getArgument(1).put("backup-id", "2");
+            return null;
+        }).when(service).backupDatasets(any(), any());
+        var old = dataset.get();
+        var response = OBJECT_MAPPER.createObjectNode();
+        try (var diskSpace = mockStatic(RestoreDiskSpace.class, CALLS_REAL_METHODS)) {
+            service.restoreDatasets("1", response);
+            diskSpace.verify(() -> RestoreDiskSpace.estimate(eq(dataset), any(), any()), times(1));
+        }
+        assertTrue(response.path("success").asBoolean(false), response.toString());
+        assertTrue(response.path("test").path("tdb").path("success").asBoolean(), response.toString());
+        // Before the rollback point: its own filesystem, then the dataset's; after it: the dataset's again
+        assertEquals(3, checks.get());
+        assertNotSame(old, dataset.get());
+        assertTrue(RestoreMarkerStore.marker(dataset).isEmpty());
+    }
+
+    /** What the restore itself needs on the dataset's filesystem, without any rollback point */
+    private RestoreDiskSpace.Requirement restoreOnly() throws IOException {
+        return RestoreDiskSpace.estimate(dataset, backup.resolve("test/tdb/test_backup.nq.gz"),
+                                         backup.resolve("test/labels"));
+    }
+
+    @Test
+    void rollbackPointOnTheDatasetsFileSystemIsCountedBeforeTakingIt() throws Exception {
+        BackupUtils.dirBackups = backup.getParent().toString();
+        long restoreOnly = restoreOnly().bytes();
+        // Exactly enough for the restore, but not for the rollback point that would be written there first
+        RestoreDiskSpace.usableSpace = path -> path.startsWith(dataset.getContainerPath()) ? restoreOnly
+                                                                                           : Long.MAX_VALUE;
+        RestoreDiskSpace.sameFileSystem = (first, second) -> true;
+        service = spy(service);
+        var old = dataset.get();
+        var response = OBJECT_MAPPER.createObjectNode();
+        service.restoreDatasets("1", response);
+        assertFalse(response.path("success").asBoolean(true), response.toString());
+        assertTrue(response.path("test").path("reason").asText().contains("rollback point backup on the same filesystem"),
+                   response.toString());
+        assertTrue(response.path("reason").asText().contains("no rollback point was taken"), response.toString());
+        verify(service, never()).backupDatasets(any(), any());
+        assertLiveStoreUnchanged(old);
+    }
+
+    @Test
+    void rollbackPointThatDoesNotFitTheBackupFileSystemTakesNoBackup() throws Exception {
+        BackupUtils.dirBackups = backup.getParent().toString();
+        RestoreDiskSpace.usableSpace = path -> path.startsWith(dataset.getContainerPath()) ? Long.MAX_VALUE : 0;
+        RestoreDiskSpace.sameFileSystem = (first, second) -> false;
+        service = spy(service);
+        var old = dataset.get();
+        var response = OBJECT_MAPPER.createObjectNode();
+        service.restoreDatasets("1", response);
+        assertFalse(response.path("success").asBoolean(true), response.toString());
+        assertTrue(response.path(DatasetBackupService.ROLLBACK_POINT).path("reason").asText()
+                           .contains("rollback point backup"), response.toString());
+        assertFalse(response.has("rollback-point-backup-id"), response.toString());
+        verify(service, never()).backupDatasets(any(), any());
+        assertLiveStoreUnchanged(old);
+    }
+
+    @Test
+    void rollbackPointOnAnotherFileSystemIsNotChargedToTheDataset() throws Exception {
+        BackupUtils.dirBackups = backup.getParent().toString();
+        long restoreOnly = restoreOnly().bytes();
+        RestoreDiskSpace.usableSpace = path -> path.startsWith(dataset.getContainerPath()) ? restoreOnly
+                                                                                           : Long.MAX_VALUE;
+        RestoreDiskSpace.sameFileSystem = (first, second) -> false;
+        service = spy(service);
+        doAnswer(call -> {
+            call.<com.fasterxml.jackson.databind.node.ObjectNode>getArgument(1).put("backup-id", "2");
+            return null;
+        }).when(service).backupDatasets(any(), any());
+        var old = dataset.get();
+        var response = OBJECT_MAPPER.createObjectNode();
+        service.restoreDatasets("1", response);
+        assertTrue(response.path("success").asBoolean(false), response.toString());
+        assertNotSame(old, dataset.get());
+    }
+
+    @Test
+    void unreadableBackupEstimateFailsBeforeTakingRollbackPoint() throws Exception {
+        BackupUtils.dirBackups = backup.getParent().toString();
+        Files.writeString(backup.resolve("test/tdb/test_backup.nq.gz"), "invalid gzip");
+        service = spy(service);
+        var old = dataset.get();
+        var response = OBJECT_MAPPER.createObjectNode();
+        service.restoreDatasets("1", response);
+        assertFalse(response.path("success").asBoolean(true));
+        verify(service, never()).backupDatasets(any(), any());
+        assertLiveStoreUnchanged(old);
+    }
+
+    @Test
+    void explicitlyDisabledCheckDoesNotMeasureDiskOrEstimateSpace() {
+        CONFIG.put(RestoreDiskSpace.RESTORE_DISK_SPACE_CHECK, "false");
+        CONFIG.put(RestoreDiskSpace.RESTORE_DISK_SPACE_FACTOR, "invalid");
+        RestoreDiskSpace.usableSpace = path -> { throw new AssertionError("Disk check was disabled"); };
+        var old = dataset.get();
+        var response = OBJECT_MAPPER.createObjectNode();
+        assertTrue(service.restoreDataset(backup.toString(), "test", response));
+        assertTrue(response.path("test").path("tdb").path("success").asBoolean(), response.toString());
+        assertNotSame(old, dataset.get());
     }
 
     @Test
@@ -194,6 +374,33 @@ class TestFreshGenerationRestore {
         } finally {
             DatasetBackupService.deRegisterMethods("later");
         }
+    }
+
+    @Test
+    void inMemoryTdb2DatasetKeepsTheTransactionalRestoreWithTheDiskCheckOn() throws Exception {
+        // tdb2:location "--mem--": a TDB2 switchable with no container directory
+        var memory = (DatasetGraphSwitchable) DatabaseMgr.createDatasetGraph();
+        assertNull(memory.getContainerPath());
+        Txn.executeWrite(memory, () -> memory.getDefaultGraph().add(NodeFactory.createURI("urn:old"),
+                NodeFactory.createURI("urn:p"), NodeFactory.createURI("urn:o")));
+        var memoryDap = new DataAccessPoint("/test", DataService.newBuilder().dataset(memory).build());
+        when(registry.get("test")).thenReturn(memoryDap);
+        when(registry.accessPoints()).thenReturn(List.of(memoryDap));
+        BackupUtils.dirBackups = backup.getParent().toString();
+        RestoreDiskSpace.usableSpace = path -> { throw new AssertionError("No disk to check for " + path); };
+        service = spy(service);
+        doAnswer(call -> {
+            call.<com.fasterxml.jackson.databind.node.ObjectNode>getArgument(1).put("backup-id", "2");
+            return null;
+        }).when(service).backupDatasets(any(), any());
+        var response = OBJECT_MAPPER.createObjectNode();
+        service.restoreDatasets("1", response);
+        assertTrue(response.path("success").asBoolean(false), response.toString());
+        assertTrue(response.path("test").path("tdb").path("success").asBoolean(false), response.toString());
+        Txn.executeRead(memory, () -> {
+            assertTrue(memory.getDefaultGraph().contains(NodeFactory.createURI("urn:new"), null, null));
+            assertFalse(memory.getDefaultGraph().contains(NodeFactory.createURI("urn:old"), null, null));
+        });
     }
 
     @Test
@@ -629,8 +836,17 @@ class TestFreshGenerationRestore {
             RestoreMarkerStore.recover(dataset, "/test");
             assertTrue(RestoreMarkerStore.quarantine(dataset).isPresent(), "Quarantine must survive restart");
 
-            // Exercise the public entry point: its pause probe must not resume quarantined ingest
+            // Exercise the public entry point: its pause probe must not resume quarantined ingest, even when
+            // a subsequent disk check rejects the retry before a rollback point or restore can begin.
             BackupUtils.dirBackups = backup.getParent().toString();
+            RestoreDiskSpace.usableSpace = path -> 0;
+            var refused = OBJECT_MAPPER.createObjectNode();
+            service.restoreDatasets("1", refused);
+            assertFalse(refused.path("success").asBoolean(true), refused.toString());
+            assertTrue(RestoreMarkerStore.quarantine(dataset).isPresent());
+            verify(handle, never()).close();
+
+            RestoreDiskSpace.usableSpace = path -> Long.MAX_VALUE;
             service = spy(service);
             doAnswer(call -> {
                 call.<com.fasterxml.jackson.databind.node.ObjectNode>getArgument(1).put("backup-id", "2");
@@ -717,6 +933,7 @@ class TestFreshGenerationRestore {
 
         // Retry without restarting or removing the failed generation. Only the rollback-point backup is stubbed.
         BackupUtils.dirBackups = backup.getParent().toString();
+        RestoreDiskSpace.usableSpace = path -> Long.MAX_VALUE;
         service = spy(service);
         doAnswer(call -> {
             call.<com.fasterxml.jackson.databind.node.ObjectNode>getArgument(1).put("backup-id", "2");
@@ -766,6 +983,7 @@ class TestFreshGenerationRestore {
             assertNull(poller.submit(() -> kafka.source.poll(Duration.ZERO)).get(5, TimeUnit.SECONDS));
             CONFIG.put("KAFKA_RESTORE_RESET_TIMEOUT", "PT5S");
             BackupUtils.dirBackups = backup.getParent().toString();
+            RestoreDiskSpace.usableSpace = path -> Long.MAX_VALUE;
             service = spy(service);
             doAnswer(call -> {
                 call.<com.fasterxml.jackson.databind.node.ObjectNode>getArgument(1).put("backup-id", "2");

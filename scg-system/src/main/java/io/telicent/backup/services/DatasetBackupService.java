@@ -596,8 +596,17 @@ public class DatasetBackupService {
                 return;
             }
 
+            Map<String, RestoreDiskSpace.Requirement> diskRequirements = new HashMap<>();
+            final String diskFailure = preflightRestoreDiskSpace(restorePath, ready, diskRequirements, response);
+            if (diskFailure != null) {
+                response.put(REASON, "Restore disk-space preflight failed; no rollback point was taken. "
+                        + diskFailure);
+                response.put(SUCCESS, false);
+                response.put(BACKUP_SUCCESS, false);
+                return;
+            }
             createRollbackPoint(restoreId, ready, response);
-            restoreAvailableDatasets(restorePath, targets, ready, response);
+            restoreAvailableDatasets(restorePath, targets, ready, response, diskRequirements);
         } finally {
             if (DELETE_GENERATED_FILES && decompressDir) {
                 cleanupDirectory(restorePath);
@@ -624,6 +633,87 @@ public class DatasetBackupService {
             }
         }
         return false;
+    }
+
+    /** Response entry describing a rollback point that would not fit */
+    static final String ROLLBACK_POINT = "rollback-point";
+
+    /**
+     * Checks disk capacity before spending any on the rollback point; estimates are reused for the final check
+     * <p>
+     * The rollback point is a backup of every dataset about to be restored, written to the backup directory and then
+     * zipped (and perhaps encrypted) beside itself. Its peak is checked on the backup directory's filesystem, and also
+     * added to each dataset's restore requirement when the dataset's TDB2 container shares that filesystem, since the
+     * rollback point is written there first and stays.
+     * </p>
+     *
+     * @return {@code null} if there is room, otherwise why not; the response is given an entry for whatever failed
+     */
+    private String preflightRestoreDiskSpace(String restorePath, List<String> targets,
+                                             Map<String, RestoreDiskSpace.Requirement> requirements,
+                                             ObjectNode response) {
+        Map<String, DatasetGraphSwitchable> datasets = new LinkedHashMap<>();
+        List<RestoreDiskSpace.RollbackShare> shares = new ArrayList<>();
+        for (String name : targets) {
+            DataAccessPoint accessPoint = getDataAccessPoint(name);
+            try {
+                RestoreDiskSpace.Requirement required = restoreDiskRequirement(accessPoint, restorePath, name);
+                if (required != null) {
+                    DatasetGraphSwitchable dataset = markerTarget(accessPoint);
+                    requirements.put(name, required);
+                    datasets.put(name, dataset);
+                    shares.add(RestoreDiskSpace.rollbackShare(required, RestoreDiskSpace.liveQuads(dataset)));
+                }
+            } catch (IOException | RuntimeException ex) {
+                return diskPreflightFailure(name, ex, response);
+            }
+        }
+        if (datasets.isEmpty()) {
+            return null;
+        }
+        final Path backupDirectory = Path.of(getBackUpDir());
+        final RestoreDiskSpace.Rollback rollback;
+        try {
+            rollback = RestoreDiskSpace.rollback(shares, encryptionUtils != null, DELETE_GENERATED_FILES);
+            RestoreDiskSpace.checkRollback(backupDirectory, rollback);
+        } catch (IOException | RuntimeException ex) {
+            return diskPreflightFailure(ROLLBACK_POINT, ex, response);
+        }
+        for (Map.Entry<String, DatasetGraphSwitchable> entry : datasets.entrySet()) {
+            DatasetGraphSwitchable dataset = entry.getValue();
+            try {
+                RestoreDiskSpace.check(dataset, entry.getKey(), requirements.get(entry.getKey()),
+                                       RestoreDiskSpace.sharesFileSystem(dataset, backupDirectory)
+                                               ? rollback : RestoreDiskSpace.Rollback.NONE);
+            } catch (IOException | RuntimeException ex) {
+                return diskPreflightFailure(entry.getKey(), ex, response);
+            }
+        }
+        return null;
+    }
+
+    private static String diskPreflightFailure(String name, Exception ex, ObjectNode response) {
+        ObjectNode failure = OBJECT_MAPPER.createObjectNode();
+        if (!ROLLBACK_POINT.equals(name)) {
+            failure.put(DATASET_NAME, name);
+        }
+        failure.put(SUCCESS, false);
+        failure.put(REASON, ex.getMessage());
+        response.set(name, failure);
+        LOG.warn("[RESTORE] Disk-space preflight failed for {}: {}", name, ex.getMessage());
+        return name + ": " + ex.getMessage();
+    }
+
+    private RestoreDiskSpace.Requirement restoreDiskRequirement(DataAccessPoint accessPoint, String restorePath,
+                                                                String datasetName) throws IOException {
+        DatasetGraphSwitchable dataset = markerTarget(accessPoint);
+        if (!TDB2Restore.supports(dataset) || !RestoreDiskSpace.enabled()) {
+            return null;
+        }
+        Path source = Path.of(restorePath, datasetName);
+        return RestoreDiskSpace.estimate(dataset,
+                source.resolve(MODULE_TDB).resolve(sanitiseName(accessPoint.getName()) + BACKUP_SUFFIX + RDF_BACKUP_SUFFIX),
+                source.resolve(MODULE_LABELS));
     }
 
     /**
@@ -975,12 +1065,15 @@ public class DatasetBackupService {
      * @param targets     All datasets the restore was asked to apply
      * @param ready       Those before the first one to fail its pre-restore check
      * @param response    Restore response
+     * @param diskRequirements Estimates made before the rollback point, rechecked against current free space
      */
     private void restoreAvailableDatasets(String restorePath, List<String> targets, List<String> ready,
-                                          ObjectNode response) {
+                                          ObjectNode response,
+                                          Map<String, RestoreDiskSpace.Requirement> diskRequirements) {
         boolean successSoFar = true;
         for (String datasetName : ready) {
-            successSoFar = successSoFar && restoreDataset(restorePath, datasetName, response);
+            successSoFar = successSoFar && restoreDataset(restorePath, datasetName, response,
+                                                        diskRequirements.get(datasetName));
         }
         response.put(SUCCESS, successSoFar && ready.size() == targets.size());
     }
@@ -1023,6 +1116,11 @@ public class DatasetBackupService {
      * which only the dataset's entry in the response shows
      */
     boolean restoreDataset(String restorePath, String datasetName, ObjectNode responseNode) {
+        return restoreDataset(restorePath, datasetName, responseNode, null);
+    }
+
+    private boolean restoreDataset(String restorePath, String datasetName, ObjectNode responseNode,
+                                    RestoreDiskSpace.Requirement diskRequirement) {
         ObjectNode response = OBJECT_MAPPER.createObjectNode();
         response.put(DATASET_NAME, datasetName);
         responseNode.set(datasetName, response);
@@ -1052,6 +1150,19 @@ public class DatasetBackupService {
         // dataset are matched by name, as they may be registered under the dataset or one of its endpoints.
         DatasetIngestPause.Handle ingest = null;
         try {
+            // The rollback point (or an earlier dataset restore) may have consumed space since the first check.
+            // Recheck before ingest is paused, any marker is written, or a new generation is created.
+            try {
+                RestoreDiskSpace.Requirement required = diskRequirement != null ? diskRequirement
+                        : restoreDiskRequirement(dataAccessPoint, restorePath, datasetName);
+                if (required != null && RestoreDiskSpace.enabled()) {
+                    RestoreDiskSpace.check(markerTarget, datasetName, required);
+                }
+            } catch (IOException ex) {
+                response.put(REASON, ex.getMessage());
+                response.put(SUCCESS, false);
+                return false;
+            }
             LOG.info("[RESTORE] Pausing Kafka ingest for {} before restore", dataAccessPoint.getName());
             ingest = RestoreMarkerStore.quarantine(markerTarget).isPresent()
                     ? ingestPause.pauseKeepingStopped(dataAccessPoint.getName(), KAFKA_PAUSE_TIMEOUT)
