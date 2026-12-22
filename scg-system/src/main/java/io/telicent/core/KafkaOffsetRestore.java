@@ -26,6 +26,7 @@ import org.apache.kafka.common.TopicPartition;
 
 import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
 import java.time.Duration;
@@ -89,7 +90,8 @@ public final class KafkaOffsetRestore {
             Map<TopicPartition, Long> requested = decode(connector, offsets, List.copyOf(topics));
             List<SourceReset> resets = new ArrayList<>();
             for (KafkaEventSource<?, ?> source : sources) {
-                resets.add(new SourceReset(source, offsetsFor(source, requested, connector), connector));
+                resets.add(new SourceReset(source, offsetsFor(source, requested, connector), connector,
+                                           List.copyOf(topics)));
             }
             return timeout -> apply(resets, timeout);
         } catch (InvocationTargetException ex) {
@@ -183,12 +185,21 @@ public final class KafkaOffsetRestore {
         private final ConcurrentMap<?, ?> pending;
         private final OffsetStore store;
         private final String consumerGroup;
+        private final List<String> knownTopics;
+        private final Method keyDecoder;
 
-        SourceReset(KafkaEventSource<?, ?> source, Map<TopicPartition, Long> offsets, String connector)
-                throws ReflectiveOperationException {
+        SourceReset(KafkaEventSource<?, ?> source, Map<TopicPartition, Long> offsets, String connector,
+                    List<String> knownTopics) throws ReflectiveOperationException {
             this.source = source;
             this.offsets = offsets;
             this.connector = connector;
+            this.knownTopics = knownTopics;
+            // The decoder a later restore of a backup of this store will use, so stale keys are found the same way
+            keyDecoder = accessible(FKS.class.getDeclaredMethod("decodeExternalOffsetKey", String.class,
+                                                                Collection.class));
+            if (keyDecoder.getReturnType() != TopicPartition.class || !Modifier.isStatic(keyDecoder.getModifiers())) {
+                throw new IllegalStateException("Unsupported Kafka offset key decoding for " + connector);
+            }
             inProgress = accessible(KafkaEventSource.class.getDeclaredField("resetInProgress"));
             firstRun = accessible(KafkaEventSource.class.getDeclaredField("firstRun"));
             Field pendingField = accessible(KafkaEventSource.class.getDeclaredField("delayedOffsetResets"));
@@ -274,12 +285,19 @@ public final class KafkaOffsetRestore {
         /**
          * Saves the applied offsets as the source's committed position and flushes them to disk
          * <p>
+         * Entries for the restored partitions saved under any other consumer group are removed first. A backup copies
+         * this store's state file, and restoring a backup takes, for each partition, the highest offset across every
+         * group in it. A higher offset left over from an earlier group would then win over this rewind, and that later
+         * restore would skip the events in between.
+         * </p>
+         * <p>
          * Ingest is paused throughout a restore, and the reset discarded any commits it had queued, so the polling
          * thread does not write this store concurrently.
          * </p>
          */
         void persist() {
             try {
+                staleKeys().forEach(store::deleteOffset);
                 offsets.forEach((partition, position) -> store.saveOffset(
                         KafkaEventSource.externalOffsetStoreKey(partition.topic(), partition.partition(),
                                                                 consumerGroup), position));
@@ -287,6 +305,42 @@ public final class KafkaOffsetRestore {
             } catch (RuntimeException ex) {
                 throw new IllegalStateException("Kafka offsets for " + connector + " were reset but could not be "
                                                         + "saved, so a restart would lose them: " + ex.getMessage(), ex);
+            }
+        }
+
+        /**
+         * @return Keys in the store for a restored partition that aren't this source's own key for it, i.e. ones saved
+         * under another consumer group. Only a Fuseki Kafka store can be listed, and only it is copied into backups.
+         */
+        private List<String> staleKeys() {
+            if (!(store instanceof FusekiOffsetStore saved)) {
+                return List.of();
+            }
+            List<String> keys = saved.offsets().stream().map(Map.Entry::getKey).toList();
+            List<String> stale = new ArrayList<>();
+            for (String key : keys) {
+                TopicPartition partition = decodeKey(key);
+                if (partition != null && offsets.containsKey(partition) && !key.equals(
+                        KafkaEventSource.externalOffsetStoreKey(partition.topic(), partition.partition(),
+                                                                consumerGroup))) {
+                    stale.add(key);
+                }
+            }
+            return stale;
+        }
+
+        /** @return The key's topic partition, or {@code null} for a key the library can't decode */
+        private TopicPartition decodeKey(String key) {
+            try {
+                return (TopicPartition) keyDecoder.invoke(null, key, knownTopics);
+            } catch (InvocationTargetException ex) {
+                if (ex.getCause() instanceof IllegalArgumentException) {
+                    return null;
+                }
+                throw new IllegalStateException("Cannot decode Kafka offset key " + key + " for " + connector,
+                                                ex.getCause());
+            } catch (IllegalAccessException ex) {
+                throw new IllegalStateException("Cannot decode Kafka offset keys for " + connector, ex);
             }
         }
     }

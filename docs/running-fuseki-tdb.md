@@ -155,7 +155,10 @@ read policy and Kafka consumer.
 A reset only moves the Kafka consumer, while a connector that syncs from its state file restarts from
 the offsets saved there. So once every reset has been applied, restore also saves the backup's offsets
 to each connector's offset store and writes its state file. A restart before the first post-restore
-commit then resumes from the backup's offsets, not the newer pre-restore ones. If the offsets can't be
+commit then resumes from the backup's offsets, not the newer pre-restore ones. For each restored
+partition, it also removes offsets saved under any other consumer group: restoring a backup takes the
+highest offset for a partition across every group in the state file, so a leftover higher offset from
+an earlier group would otherwise override this rewind the next time that backup is restored. If the offsets can't be
 saved, the Kafka module fails after its resets, so the dataset stays withheld with ingest paused until a
 successful retry. A restore also needs each connector's source to have an offset store; Fuseki Kafka
 always provides one. The offsets committed to the Kafka consumer group itself are not changed.

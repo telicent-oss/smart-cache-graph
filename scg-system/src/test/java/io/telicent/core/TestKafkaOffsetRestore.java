@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -118,8 +119,12 @@ class TestKafkaOffsetRestore {
     }
 
     private void resetAndApply() throws Exception {
+        resetAndApply(offsets(TOPIC));
+    }
+
+    private void resetAndApply(FusekiOffsetStore saved) throws Exception {
         try (var executor = Executors.newSingleThreadExecutor()) {
-            var reset = KafkaOffsetRestore.prepare(CONNECTOR, offsets(TOPIC));
+            var reset = KafkaOffsetRestore.prepare(CONNECTOR, saved);
             var completion = executor.submit(() -> reset.apply(Duration.ofSeconds(5)));
             source.awaitRequest();
             source.pollReset();
@@ -145,6 +150,45 @@ class TestKafkaOffsetRestore {
                                             .consumerGroup(RestoreKafkaSource.CONSUMER_GROUP)
                                             .stateFile(stateFile).build();
         assertEquals(42L, afterRestart.<Long>loadOffset(liveKey()));
+    }
+
+    @Test
+    void rewindSurvivesABackupAndRestoreAfterTheConsumerGroupChanged(@TempDir Path directory) throws Exception {
+        // The state file still holds a higher offset saved under the connector's previous consumer group
+        File stateFile = directory.resolve("state.json").toFile();
+        var live = FusekiOffsetStore.builder().datasetName(CONNECTOR).consumerGroup(RestoreKafkaSource.CONSUMER_GROUP)
+                                    .stateFile(stateFile).build();
+        String oldGroupKey = KafkaEventSource.externalOffsetStoreKey(TOPIC, 0, "previous-group");
+        live.saveOffset(oldGroupKey, 99L);
+        live.saveOffset(liveKey(), 99L);
+        // A partition the restore doesn't touch keeps whatever any group saved for it
+        String untouchedKey = KafkaEventSource.externalOffsetStoreKey(TOPIC, 1, "previous-group");
+        live.saveOffset(untouchedKey, 7L);
+        live.flush();
+        useSourceWithOffsetStore(live);
+        AtomicReference<Map<TopicPartition, Long>> applied = new AtomicReference<>();
+        doAnswer(call -> {
+            applied.set(Map.copyOf(call.getArgument(0)));
+            return null;
+        }).when(policy).resetOffsets(anyMap());
+
+        // Restore: rewind partition 0 to 42
+        resetAndApply();
+        assertEquals(Map.of(new TopicPartition(TOPIC, 0), 42L), applied.get());
+
+        // Back up, as the Kafka backup module does: a copy of the connector's state file
+        File backupFile = directory.resolve("backup.json").toFile();
+        Files.copy(stateFile.toPath(), backupFile.toPath());
+        var backedUp = FusekiOffsetStore.builder().datasetName(CONNECTOR)
+                                        .consumerGroup(RestoreKafkaSource.CONSUMER_GROUP)
+                                        .stateFile(backupFile).build();
+        assertFalse(backedUp.hasOffset(oldGroupKey), "The previous group's offset for a rewound partition is gone");
+        assertEquals(7L, backedUp.<Long>loadOffset(untouchedKey));
+
+        // Restore that backup: it must rewind to 42 again, not jump to the previous group's 99
+        applied.set(null);
+        resetAndApply(backedUp);
+        assertEquals(42L, applied.get().get(new TopicPartition(TOPIC, 0)), applied.get().toString());
     }
 
     @Test
