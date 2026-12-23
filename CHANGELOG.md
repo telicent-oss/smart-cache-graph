@@ -8,6 +8,9 @@
   non-admin clients that previously called it will now receive `403 Forbidden` and should use
   `/{datasetName}/access/labels` instead, which only returns labels the caller can see
 - A warning is logged at startup when `ENABLE_LABELS_QUERY` is enabled
+- The Docker image now points Logback at its own configuration (`LOG_CONFIG_FILE`, default `/fuseki/logback.xml`)
+  explicitly, so a `logback.xml` or `logback-test.xml` in a dependency jar can no longer override it. Images built
+  with Smart Cache Storage 0.17.0 otherwise wrote no logs at all
 - Helm chart (0.2.5)
     - The internal Istio policy no longer allows Catalog API to call `/$/labels/catalog`, which it no longer uses.
       Catalog API keeps access to `/catalog/access/labels`
