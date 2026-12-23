@@ -11,6 +11,9 @@
   non-admin clients that previously called it will now receive `403 Forbidden` and should use
   `/{datasetName}/access/labels` instead, which only returns labels the caller can see
 - A warning is logged at startup when `ENABLE_LABELS_QUERY` is enabled
+- The security labels query endpoint is no longer served when authentication is disabled (`JWKS_URL=disabled`) or
+  `FEATURE_FLAG_AUTHZ` is `false`, as then nothing stops anyone calling it. An error is logged at startup instead. The
+  development `scg-docker` scripts disable authentication, so need `JWKS_URL` setting to use it
 - Helm chart (0.2.5)
     - The internal Istio policy no longer allows Catalog API to call `/$/labels/catalog`, which it no longer uses.
       Catalog API keeps access to `/catalog/access/labels`

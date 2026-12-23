@@ -268,9 +268,15 @@ application disables it when the variable is not set, but the Helm chart sets it
 (`graph.enableLabelsQuery`, see the [chart README](charts/graph/README.md)), as do the development `scg-docker` run
 scripts. The endpoint returns raw security labels without ABAC filtering, so it is an administrative endpoint
 and callers must have the `ADMIN_SYSTEM` role (requests from other users get `403 Forbidden`). A warning is logged at startup
-whenever it is enabled. More information about this endpoint can be found in the [API docs](docs/labels-api.yaml). Non-admin clients should use `http://{hostname}/{datasetName}/access/labels`, 
-which returns only what the caller can see ([Access Queries](docs/access-queries.md#access-labels-endpoint)) and is always enabled. You can also run a Docker
-container with the endpoint enabled which can be accessed from the API docs by running:
+whenever it is enabled. Since that role can only be enforced with authentication on, the endpoint is **not served** if
+`JWKS_URL` is `disabled` or `FEATURE_FLAG_AUTHZ` is `false`, and an error is logged at startup saying why. More information
+about this endpoint can be found in the [API docs](docs/labels-api.yaml). Non-admin clients should use `http://{hostname}/{datasetName}/access/labels`, 
+which returns only what the caller can see ([Access Queries](docs/access-queries.md#access-labels-endpoint)) and is always enabled.
+
+The development `scg-docker` scripts turn authentication off, so they don't serve this endpoint unless `JWKS_URL` is set
+to a key server: `latest-docker-run.sh` takes it from the environment, and `docker-run.sh` from `DOCKER_RUN_OPTS` (for
+example `DOCKER_RUN_OPTS="-e JWKS_URL=..."`). Requests then need an administrator's token, as in the examples below. To
+run a Docker container with the endpoint's test configuration:
 
 ```commandline
 scg-docker/docker-run.sh --config config/config-labels-query-test.ttl

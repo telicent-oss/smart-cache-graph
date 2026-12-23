@@ -34,6 +34,18 @@ public class FMod_JwtServletAuth implements FusekiModule {
         return "JWT Servlet Authentication";
     }
 
+    /**
+     * Gets whether requests are checked against roles and permissions policies, which needs authentication to be on and
+     * the authorization feature flag not to be turned off
+     *
+     * @return True if enforced
+     */
+    public static boolean isAuthorizationEnforced() {
+        return !Objects.equals(Configurator.get(AuthConstants.ENV_JWKS_URL), AuthConstants.AUTH_DISABLED)
+               && Boolean.TRUE.equals(
+                Configurator.get(AuthConstants.FEATURE_FLAG_AUTHORIZATION, Boolean::parseBoolean, true));
+    }
+
     @Override
     public void prepare(FusekiServer.Builder serverBuilder, Set<String> datasetNames, Model configModel) {
         FmtLog.info(Fuseki.configLog, "Telicent JWT Authentication Module (%s)", VERSION);
@@ -72,7 +84,7 @@ public class FMod_JwtServletAuth implements FusekiModule {
         serverBuilder.addFilter("/*", new FusekiJwtAuthFilter());
 
         // Register the necessary filters for roles and permissions based authorization
-        if (Boolean.TRUE.equals(Configurator.get(AuthConstants.FEATURE_FLAG_AUTHORIZATION, Boolean::parseBoolean, true))) {
+        if (isAuthorizationEnforced()) {
             // Create and register for User Info lookups
             String userInfoEndpoint = Configurator.get(AuthConstants.ENV_USERINFO_URL);
             if (StringUtils.isNotBlank(userInfoEndpoint)) {
