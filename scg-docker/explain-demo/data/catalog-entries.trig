@@ -1,0 +1,6 @@
+# Security-Label: clearance=O
+PREFIX ex: <http://example.org/demo/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+<http://example.org/distribution/catalog-entries> {
+  ex:catalog-entry-7 rdfs:label "Harbour imagery, 2026" ; ex:format "GeoTIFF" .
+}

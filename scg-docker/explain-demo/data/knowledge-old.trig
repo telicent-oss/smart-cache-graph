@@ -1,0 +1,4 @@
+# Security-Label: clearance=O
+# In a distribution that has been withdrawn
+PREFIX ex: <http://example.org/demo/>
+<http://example.org/distribution/old-feed> { ex:report-42 ex:status "Draft" . }

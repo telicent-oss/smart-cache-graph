@@ -23,6 +23,7 @@ import io.telicent.graphql.FMod_TelicentGraphQL;
 import io.telicent.jena.fuseki.config.yaml.ConfigStruct;
 import io.telicent.jena.fuseki.config.yaml.RDFConfigGenerator;
 import io.telicent.jena.fuseki.config.yaml.YAMLConfigParser;
+import io.telicent.explain.FMod_Explain;
 import io.telicent.labels.FMod_LabelsQuery;
 import io.telicent.otel.FMod_OpenTelemetry;
 import io.telicent.smart.cache.configuration.Configurator;
@@ -143,6 +144,7 @@ public class SmartCacheGraph {
                 , new FMod_BackupData()
                 , new FMod_LabelsQuery()
                 , new FMod_AccessQuery()
+                , new FMod_Explain()
         ));
 
         // Initial compaction gets added again per the earlier comments

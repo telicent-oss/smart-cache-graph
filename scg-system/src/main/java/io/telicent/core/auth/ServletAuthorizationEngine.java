@@ -4,12 +4,15 @@ import io.telicent.servlet.auth.jwt.PathExclusion;
 import io.telicent.servlet.auth.jwt.servlet5.AuthenticatedHttpServletRequest;
 import io.telicent.smart.caches.configuration.auth.UserInfo;
 import io.telicent.smart.caches.configuration.auth.policy.Policy;
+import io.telicent.smart.caches.server.auth.roles.AuthorizationResult;
 import io.telicent.smart.caches.server.auth.roles.TelicentAuthorizationEngine;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * A Servlet runtime specific implementation of the {@link TelicentAuthorizationEngine}
@@ -69,8 +72,10 @@ class ServletAuthorizationEngine extends TelicentAuthorizationEngine<ServletAuth
 
     private Policy findPolicy(ServletAuthorizationContext context, Map<PathExclusion, Policy> policies,
                               Policy fallback) {
-        String path = getEffectiveRequestPath(context);
+        return findPolicy(getEffectiveRequestPath(context), policies, fallback);
+    }
 
+    private static Policy findPolicy(String path, Map<PathExclusion, Policy> policies, Policy fallback) {
         for (Map.Entry<PathExclusion, Policy> entry : policies.entrySet()) {
             if (entry.getKey().matches(path)) {
                 return entry.getValue();
@@ -90,6 +95,52 @@ class ServletAuthorizationEngine extends TelicentAuthorizationEngine<ServletAuth
     @Override
     protected Policy getPermissionsPolicy(ServletAuthorizationContext context) {
         return findPolicy(context, permissionsPolicies, this.permissionsFallback);
+    }
+
+    /**
+     * Decides whether a user with the given roles and permissions would be authorized to make a request to a path,
+     * with the same policies and logic as their own requests
+     *
+     * @param path        Request path, as matched for a real request (servlet path plus path info)
+     * @param roles       User's roles
+     * @param permissions User's permissions
+     * @return Result
+     */
+    AuthorizationResult authorize(String path, Collection<String> roles, Collection<String> permissions) {
+        return new TelicentAuthorizationEngine<Subject>() {
+            @Override
+            protected boolean isAuthenticated(Subject subject) {
+                return true;
+            }
+
+            @Override
+            protected boolean isValidPath(Subject subject) {
+                return true;
+            }
+
+            @Override
+            protected Policy getRolesPolicy(Subject subject) {
+                return findPolicy(subject.path(), rolesPolicies, rolesFallback);
+            }
+
+            @Override
+            protected Policy getPermissionsPolicy(Subject subject) {
+                return findPolicy(subject.path(), permissionsPolicies, permissionsFallback);
+            }
+
+            @Override
+            protected boolean isUserInRole(Subject subject, String role) {
+                return subject.roles().contains(role);
+            }
+
+            @Override
+            protected boolean hasPermission(Subject subject, String permission) {
+                return subject.permissions().contains(permission);
+            }
+        }.authorize(new Subject(path, Set.copyOf(roles), Set.copyOf(permissions)));
+    }
+
+    private record Subject(String path, Set<String> roles, Set<String> permissions) {
     }
 
     @Override

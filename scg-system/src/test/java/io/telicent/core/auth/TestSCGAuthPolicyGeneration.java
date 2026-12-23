@@ -106,6 +106,7 @@ public class TestSCGAuthPolicyGeneration {
         verifyPermissions(policies, "/" + datasetName + "/access/*", readPermission);
         verifyMatchingPolicy(policies, "/" + datasetName + "/access/labels", PolicyKind.REQUIRE_ALL, readPermission);
         verifyPermissions(policies, "/$/labels/" + datasetName, readPermission);
+        verifyPermissions(policies, "/$/explain/" + datasetName, SCG_AuthPolicy.explainPermission(datasetName));
         verifyPermissions(policies, "/$/compact/" + datasetName, compactPermission);
         verifyPermissions(policies, "/$/compaction/jobs/" + datasetName, compactPermission);
         verifyPermissions(policies, "/$/compaction/jobs/" + datasetName + "/*", compactPermission);
@@ -136,6 +137,7 @@ public class TestSCGAuthPolicyGeneration {
         verifyMatchingPolicy(policies, "/" + datasetName + "/access/labels", PolicyKind.REQUIRE_ANY,
                              SCG_AuthPolicy.DEFAULT_ROLES.values());
         verifyRoles(policies, "/$/labels/" + datasetName, SCG_AuthPolicy.ADMIN_ROLES.values());
+        verifyRoles(policies, "/$/explain/" + datasetName, SCG_AuthPolicy.ADMIN_ROLES.values());
         verifyRoles(policies, "/$/compact/" + datasetName, SCG_AuthPolicy.ADMIN_ROLES.values());
         verifyRoles(policies, "/$/compaction/jobs/" + datasetName, SCG_AuthPolicy.ADMIN_ROLES.values());
         verifyRoles(policies, "/$/compaction/jobs/" + datasetName + "/*", SCG_AuthPolicy.ADMIN_ROLES.values());

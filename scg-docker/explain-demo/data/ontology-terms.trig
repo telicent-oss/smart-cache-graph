@@ -1,0 +1,6 @@
+# Security-Label: clearance=S
+PREFIX ex: <http://example.org/demo/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+<http://example.org/distribution/ontology-terms> {
+  ex:term-9 rdfs:label "Covert vessel" ; ex:definition "A vessel operating under a false flag" .
+}

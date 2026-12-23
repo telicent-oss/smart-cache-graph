@@ -1,0 +1,55 @@
+# One confidential client per demo account, each linked to its service account in service-accounts.yml
+clients:
+  # demo.sh logs the administrator and operator in through this, as a browser front end would
+  public:
+    - client_id: demo-cli
+      redirect_uris:
+        - http://localhost/callback
+      post_logout_redirect_uris:
+        - http://localhost/
+  confidential:
+    - client_id: explain-admin
+      client_name: 'explain-admin'
+      client_secret_env_var_name: DEMO_CLIENT_SECRET
+      client_authentication_method: client_secret_post
+      scope: write
+    - client_id: operator
+      client_name: 'operator'
+      client_secret_env_var_name: DEMO_CLIENT_SECRET
+      client_authentication_method: client_secret_post
+      scope: write
+    - client_id: loader
+      client_name: 'loader'
+      client_secret_env_var_name: DEMO_CLIENT_SECRET
+      client_authentication_method: client_secret_post
+      scope: write
+    - client_id: alice
+      client_name: 'alice'
+      client_secret_env_var_name: DEMO_CLIENT_SECRET
+      client_authentication_method: client_secret_post
+      scope: write
+    - client_id: bob
+      client_name: 'bob'
+      client_secret_env_var_name: DEMO_CLIENT_SECRET
+      client_authentication_method: client_secret_post
+      scope: write
+    - client_id: carol
+      client_name: 'carol'
+      client_secret_env_var_name: DEMO_CLIENT_SECRET
+      client_authentication_method: client_secret_post
+      scope: write
+    - client_id: dave
+      client_name: 'dave'
+      client_secret_env_var_name: DEMO_CLIENT_SECRET
+      client_authentication_method: client_secret_post
+      scope: write
+    - client_id: erin
+      client_name: 'erin'
+      client_secret_env_var_name: DEMO_CLIENT_SECRET
+      client_authentication_method: client_secret_post
+      scope: write
+    - client_id: frank
+      client_name: 'frank'
+      client_secret_env_var_name: DEMO_CLIENT_SECRET
+      client_authentication_method: client_secret_post
+      scope: write

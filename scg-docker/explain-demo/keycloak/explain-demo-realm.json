@@ -1,0 +1,81 @@
+{
+  "realm": "explain-demo",
+  "enabled": true,
+  "sslRequired": "none",
+  "groups": [
+    {
+      "name": "explain-demo-admins",
+      "path": "/explain-demo-admins"
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "CORE-AUTH",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "f77163fc9ceef0806215f830c4a251fe",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "*"
+      ],
+      "webOrigins": [
+        "*"
+      ],
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "explain-admin",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "explain-admin@explain-demo.test",
+      "firstName": "explain-admin",
+      "lastName": "Demo",
+      "groups": [
+        "/explain-demo-admins"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "a9a5a5adcc0730498abdfe3f",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "operator",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "operator@explain-demo.test",
+      "firstName": "operator",
+      "lastName": "Demo",
+      "groups": [
+        "/explain-demo-admins"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "1838fc1a381174cc784121d8",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}
