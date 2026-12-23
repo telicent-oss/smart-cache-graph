@@ -1,0 +1,4 @@
+# Security-Label: clearance=O
+# Loaded into the default graph rather than a distribution, so no query sees it
+PREFIX ex: <http://example.org/demo/>
+ex:report-42 ex:note "Loaded outside any distribution" .

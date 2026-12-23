@@ -1,0 +1,8 @@
+## The ontology dataset's own users. The Auth Server clears alice to O, but this clears her to TS.
+## The loader is here so that it can be seen in the dataset, bob deliberately isn't.
+PREFIX authz: <http://telicent.io/security#>
+
+[] authz:user "alice" ; authz:userAttribute "clearance=TS" .
+[] authz:user "loader" ; authz:userAttribute "clearance=TS" .
+
+[] authz:hierarchy [ authz:attribute "clearance" ; authz:attributeValues "O, OS, S, TS" ] .

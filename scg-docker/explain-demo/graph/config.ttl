@@ -1,0 +1,40 @@
+## Explain access demo: three datasets, each showing something different
+PREFIX :        <#>
+PREFIX fuseki:  <http://jena.apache.org/fuseki#>
+PREFIX rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX ja:      <http://jena.hpl.hp.com/2005/11/Assembler#>
+PREFIX authz:   <http://telicent.io/security#>
+
+[] rdf:type fuseki:Server ;
+   fuseki:services ( :knowledge :ontology :catalog ) .
+
+## Users' attributes from the Auth Server, with distribution lifecycle filtering
+:knowledge rdf:type fuseki:Service ;
+    fuseki:name "knowledge" ;
+    fuseki:endpoint [ fuseki:operation fuseki:query ; fuseki:name "query" ] ;
+    fuseki:endpoint [ fuseki:operation authz:upload ; fuseki:name "upload" ] ;
+    fuseki:dataset [ rdf:type authz:DatasetAuthz ;
+                     authz:dataset [ rdf:type ja:MemoryDataset ] ;
+                     authz:authServer true ;
+                     authz:tripleDefaultLabels "!" ] .
+
+## The dataset's own attribute store, which says something different from the Auth Server
+:ontology rdf:type fuseki:Service ;
+    fuseki:name "ontology" ;
+    fuseki:endpoint [ fuseki:operation fuseki:query ; fuseki:name "query" ] ;
+    fuseki:endpoint [ fuseki:operation authz:upload ; fuseki:name "upload" ] ;
+    fuseki:dataset [ rdf:type authz:DatasetAuthz ;
+                     authz:dataset [ rdf:type ja:MemoryDataset ] ;
+                     authz:attributes <file:///fuseki/config/ontology-attributes.ttl> ;
+                     authz:tripleDefaultLabels "!" ] .
+
+## Users need the attributes the dataset requires before they can see anything in it
+:catalog rdf:type fuseki:Service ;
+    fuseki:name "catalog" ;
+    fuseki:endpoint [ fuseki:operation fuseki:query ; fuseki:name "query" ] ;
+    fuseki:endpoint [ fuseki:operation authz:upload ; fuseki:name "upload" ] ;
+    fuseki:dataset [ rdf:type authz:DatasetAuthz ;
+                     authz:dataset [ rdf:type ja:MemoryDataset ] ;
+                     authz:authServer true ;
+                     authz:accessAttributes "permitted_nationalities=EU" ;
+                     authz:tripleDefaultLabels "!" ] .

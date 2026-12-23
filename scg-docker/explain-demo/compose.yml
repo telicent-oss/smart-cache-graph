@@ -1,0 +1,101 @@
+# Explain access demo: Smart Cache Graph and the Auth Server, built from the explain branches, with authentication on.
+# See README.md. Start with ./demo.sh up
+name: explain-demo
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: auth-user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: authdb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auth-user -d authdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # The external IdP that the explaining administrator and the operator log in through. Everyone else in the demo is a
+  # service account. The realm, its users and their demo passwords are in keycloak/explain-demo-realm.json
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.2
+    command: ["start-dev", "--http-port", "8080", "--hostname", "http://keycloak:8080", "--import-realm"]
+    environment:
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
+    ports:
+      - "18080:8080"
+    healthcheck:
+      # The image has no curl
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/localhost/8080 &&
+          printf 'GET /realms/explain-demo HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q ' 200 ' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  auth-server:
+    image: explain-demo/auth-server:local
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SERVER_PORT: "9000"
+      POSTGRES_URI: jdbc:postgresql://postgres:5432/authdb
+      # Tokens are fetched from the host, but Graph checks them inside the network
+      TOKEN_ISSUER_URL: http://auth-server:9000
+      EXTERNAL_IDP_URL: http://keycloak:8080/realms/explain-demo
+      EXTERNAL_IDP_AUTHORIZE_ENDPOINT: /protocol/openid-connect/auth
+      EXTERNAL_IDP_TOKEN_ENDPOINT: /protocol/openid-connect/token
+      EXTERNAL_IDP_USERINFO_ENDPOINT: /protocol/openid-connect/userinfo
+      EXTERNAL_IDP_JWK_SET_ENDPOINT: /protocol/openid-connect/certs
+      EXTERNAL_IDP_ID_CLAIM: preferred_username
+      EXTERNAL_IDP_STARTUP_CHECK_ENABLED: "false"
+      EXTERNAL_IDP_CLIENT_ID: CORE-AUTH
+      EXTERNAL_IDP_CLIENT_SECRET: f77163fc9ceef0806215f830c4a251fe
+      COOKIE_SECURE: "false"
+      # Users in this Keycloak group become administrators when they first log in
+      SUPER_USER_IDENTIFIER: groups:explain-demo-admins
+      APP_USER_ACTIVE_ON_CREATE: "true"
+      APP_SEED_REGISTERED_CLIENT_DATA: file:/demo/clients.yml
+      APP_SEED_SERVICE_ACCOUNTS_DATA: file:/demo/service-accounts.yml
+      DEMO_CLIENT_SECRET: demo-secret
+    volumes:
+      - ./auth:/demo:ro
+    ports:
+      - "19000:9000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/oauth2/jwks >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+  graph:
+    image: explain-demo/graph:local
+    depends_on:
+      auth-server:
+        condition: service_healthy
+    command: ["--config", "/fuseki/config/config.ttl"]
+    environment:
+      # Names Graph's own logging configuration: a dependency on main (distribution-state-hibernate) ships a
+      # logback-test.xml that otherwise turns all logging off
+      JAVA_OPTIONS: -Xmx1g -Dlogback.configurationFile=/fuseki/logback.xml
+      JWKS_URL: http://auth-server:9000/oauth2/jwks
+      USERINFO_URL: http://auth-server:9000/userinfo
+      # Graph normally caches /userinfo for 60 seconds. Off, so that account changes show at once in the demo
+      USERINFO_CACHE_SIZE: "0"
+      ENABLE_EXPLAIN: "true"
+      EXPLAIN_USER_LOOKUP_URL: http://auth-server:9000/users/userinfo
+      ROUTE_TO_NAMED_GRAPHS: "true"
+      DISTRIBUTION_LIFECYCLE_STATE_FILE: /fuseki/config/lifecycle.state
+    volumes:
+      - ./graph:/fuseki/config:ro
+    ports:
+      - "13030:3030"

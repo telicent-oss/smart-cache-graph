@@ -1,0 +1,4 @@
+# Security-Label: clearance=O
+PREFIX ex: <http://example.org/demo/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+<http://example.org/distribution/current-feed> { ex:report-42 rdfs:label "Report 42: harbour survey" ; ex:status "Final" . }

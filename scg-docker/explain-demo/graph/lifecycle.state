@@ -1,0 +1,6 @@
+{ "application": "explain-demo",
+  "distributions": {
+    "http://example.org/distribution/old-feed": "Withdrawn",
+    "http://example.org/distribution/current-feed": "Active",
+    "http://example.org/distribution/ontology-terms": "Active",
+    "http://example.org/distribution/catalog-entries": "Active" } }

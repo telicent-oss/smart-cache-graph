@@ -2,12 +2,33 @@
 
 ## 1.2.10 (Unreleased as yet)
 
+- Security fix: users who share a username no longer affect each other's access. User attributes obtained from the Auth
+  Server were held by username, which isn't unique, so simultaneous requests by such users could be answered with each
+  other's attributes. They are now supplied on each request using the RDF-ABAC 4.2.8 API
 - The Graph Helm chart now supplies an explicit Fuseki CORS configuration exposing `Retry-After` to browser clients.
 - the security labels query endpoint (`/$/labels/{datasetName}`) now requires the `ADMIN_SYSTEM`
   role, in line with the compaction and backup endpoints. It returns raw security labels without ABAC filtering, so
   non-admin clients that previously called it will now receive `403 Forbidden` and should use
   `/{datasetName}/access/labels` instead, which only returns labels the caller can see
 - A warning is logged at startup when `ENABLE_LABELS_QUERY` is enabled
+- The security labels query endpoint is no longer served when authentication is disabled (`JWKS_URL=disabled`) or
+  `FEATURE_FLAG_AUTHZ` is `false`, as then nothing stops anyone calling it. An error is logged at startup instead. The
+  development `scg-docker` scripts disable authentication, so need `JWKS_URL` setting to use it
+- Added `POST /$/explain/{datasetName}`, which tells an administrator why a user can't see an item. Disabled unless
+  `ENABLE_EXPLAIN` is `true`, and needs the `ADMIN_SYSTEM` role and `api.{datasetName}.explain` permission. Set
+  `EXPLAIN_USER_LOOKUP_URL` to look users up in the Auth Server (0.4.20 or later), see [Explain access](docs/explain-access.md)
+  - Whether the user can query the dataset at all (their account, roles and permissions, and the dataset's required
+    attributes) is reported separately from how much of each item is visible, and each item's `access` combines them
+  - Responses say when they were worked out, what the attributes used are, and whether they are hypothetical
+  - Audit records are written before and after answering, the latter with everything the answer was decided from
+  - Not served unless authentication is on and authorization enforced, as nothing else stops anyone calling it
+  - Users' attributes come from wherever the dataset's own queries get them: its own attribute store, or the Auth
+    Server via the lookup URL. Attributes are never taken from anything held by username, so without the lookup URL,
+    users of an Auth Server dataset can only be explained with supplied attributes
+  - Data in the default graph isn't counted as visible when queries are routed to the named graphs, and users that a
+    dataset's own attribute store doesn't know are reported as denied, as their queries are refused
+  - Items with a label that can't be evaluated are reported with access `FAILED`, as the user's queries for them fail,
+    rather than as partly visible
 - Helm chart (0.2.5)
     - The internal Istio policy no longer allows Catalog API to call `/$/labels/catalog`, which it no longer uses.
       Catalog API keeps access to `/catalog/access/labels`

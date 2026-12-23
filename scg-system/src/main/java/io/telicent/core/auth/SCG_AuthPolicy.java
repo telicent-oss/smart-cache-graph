@@ -7,12 +7,14 @@ import io.telicent.smart.cache.security.data.plugins.DataSecurityPluginLoader;
 import io.telicent.smart.caches.configuration.auth.policy.Policy;
 import io.telicent.smart.caches.configuration.auth.policy.TelicentPermissions;
 import io.telicent.smart.caches.configuration.auth.policy.TelicentRoles;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.jena.fuseki.Fuseki;
 import org.apache.jena.fuseki.server.DataAccessPoint;
 import org.apache.jena.fuseki.server.Endpoint;
 import org.apache.jena.fuseki.server.Operation;
 
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -107,6 +109,10 @@ public class SCG_AuthPolicy {
         String datasetName = Strings.CI.removeStart(dap.getName(), "/");
         addPolicy(policies, "/$/labels/" + datasetName, ADMIN_ROLES);
 
+        // Explain access - /$/explain/<dataset>
+        // Admin roles only, this endpoint reveals that data exists regardless of whether the caller can see it
+        addPolicy(policies, "/$/explain/" + datasetName, ADMIN_ROLES);
+
         // Compact endpoint for this dataset
         addPolicy(policies, "/$/compact/" + datasetName, ADMIN_ROLES);
         addPolicy(policies, COMPACTION_JOBS_PATH + datasetName, ADMIN_ROLES);
@@ -136,6 +142,11 @@ public class SCG_AuthPolicy {
         // Labels Query - /$/labels/<dataset>
         // Dataset read permissions
         addPolicy(policies, "/$/labels/" + datasetName, readPermissions(datasetName));
+
+        // Explain access - /$/explain/<dataset>
+        // Has its own permission so that it isn't granted to every administrator who can read the dataset
+        addPolicy(policies, "/$/explain/" + datasetName,
+                  Policy.requireAll(PERMISSIONS, explainPermission(datasetName)));
 
         // Compact endpoints
         Policy compactPolicy =
@@ -168,6 +179,25 @@ public class SCG_AuthPolicy {
                 addPolicy(policies, pathPrefix + epName, policy);
             }
         }
+    }
+
+    /**
+     * Gets the path that a dataset is queried at, as its policies are matched against
+     *
+     * @param dap Data access point
+     * @return Path of its first named query endpoint (by name), or of the dataset itself if it is only queried there,
+     *         {@code null} if it can't be queried
+     */
+    public static String queryPath(DataAccessPoint dap) {
+        return dap.getDataService()
+                  .getEndpoints()
+                  .stream()
+                  .filter(endpoint -> endpoint.getOperation() == Operation.Query)
+                  .map(Endpoint::getName)
+                  .min(Comparator.comparing((String name) -> StringUtils.isEmpty(name))
+                                 .thenComparing(Comparator.naturalOrder()))
+                  .map(name -> getPathPrefix(dap) + name)
+                  .orElse(null);
     }
 
     private static String getPathPrefix(DataAccessPoint dap) {
@@ -275,6 +305,16 @@ public class SCG_AuthPolicy {
         // Not a recognised operation so default to null policy which will ultimately drop through to whatever the
         // configured fallback policy is
         return null;
+    }
+
+    /**
+     * Gets the permission needed to ask why a user can't see data in a dataset
+     *
+     * @param datasetName Dataset name
+     * @return Permission, {@code api.<dataset>.explain}
+     */
+    public static String explainPermission(String datasetName) {
+        return TelicentPermissions.resourcePermission("api.%s.explain", datasetName);
     }
 
     /**

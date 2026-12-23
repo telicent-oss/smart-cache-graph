@@ -6,16 +6,13 @@ import io.telicent.LibTestsSCG;
 import io.telicent.core.MainSmartCacheGraph;
 import io.telicent.labels.FMod_LabelsQuery;
 import io.telicent.smart.cache.configuration.Configurator;
+import io.telicent.smart.cache.configuration.sources.PropertiesSource;
 import io.telicent.smart.cache.sources.TelicentHeaders;
 import org.apache.jena.fuseki.main.FusekiServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.testcontainers.shaded.org.apache.commons.io.FileUtils;
-import uk.org.webcompere.systemstubs.environment.EnvironmentVariables;
-import uk.org.webcompere.systemstubs.jupiter.SystemStub;
-import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 
 import java.io.File;
 import java.io.IOException;
@@ -26,15 +23,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
-@ExtendWith(SystemStubsExtension.class)
 public class TestLabelsQuery {
-
-    @SystemStub
-    private static EnvironmentVariables ENV;
 
     private static FusekiServer SERVER;
 
@@ -55,11 +49,26 @@ public class TestLabelsQuery {
     private static final String DATASET2_NAME = "securedDataset2";
 
 
+    /**
+     * Turns authentication on, which the endpoint needs, and enables or disables the endpoint
+     */
+    private static void configure(boolean labelsQueryEnabled) {
+        Properties properties = LibTestsSCG.getAuthConfigurationProperties(false);
+        properties.put(FMod_LabelsQuery.ENABLE_LABELS_QUERY, Boolean.toString(labelsQueryEnabled));
+        Configurator.setSingleSource(new PropertiesSource(properties));
+    }
+
+    /**
+     * Gets the header value for an administrator with read and write permissions on a dataset
+     */
+    private static String admin(String datasetName) {
+        return LibTestsSCG.tokenHeaderValue(LibTestsSCG.tokenForUser("admin", datasetName));
+    }
+
     @BeforeAll
     public static void beforeAll() throws Exception {
-        Configurator.reset();
-        ENV.set("JWKS_URL", "disabled");
-        ENV.set("ENABLE_LABELS_QUERY", true);
+        LibTestsSCG.setupAuthentication();
+        configure(true);
         SERVER = MainSmartCacheGraph.buildAndRun("--config", BACKUP_URL.getPath());
         BASE_URI = "http://localhost:" + SERVER.getHttpPort();
         uploadData(DATA1_URL, DATASET1_NAME);
@@ -245,6 +254,7 @@ public class TestLabelsQuery {
     private static void assertBadRequest(String requestBody) throws Exception {
         final HttpRequest request = HttpRequest.newBuilder(new URI(BASE_URI + "/$/labels/" + DATASET1_NAME))
                 .headers("accept", JSON_HEADER, "Content-Type", JSON_HEADER)
+                .header(LibTestsSCG.tokenHeader(), admin(DATASET1_NAME))
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody)).build();
         try (HttpClient client = HttpClient.newHttpClient()) {
             final HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -259,7 +269,7 @@ public class TestLabelsQuery {
     @Test
     public void test_notConfigured() throws Exception {
         SERVER.stop();
-        ENV.set("ENABLE_LABELS_QUERY", false);
+        configure(false);
         SERVER = MainSmartCacheGraph.buildAndRun("--config", BACKUP_URL.getPath());
         BASE_URI = "http://localhost:" + SERVER.getHttpPort();
 
@@ -276,8 +286,9 @@ public class TestLabelsQuery {
                   ]
                 }""";
 
-        final HttpRequest request = HttpRequest.newBuilder(new URI(BASE_URI + "/$/labels/query"))
+        final HttpRequest request = HttpRequest.newBuilder(new URI(BASE_URI + "/$/labels/" + DATASET1_NAME))
                 .headers("accept", JSON_HEADER, "Content-Type", JSON_HEADER)
+                .header(LibTestsSCG.tokenHeader(), admin(DATASET1_NAME))
                 .POST(HttpRequest.BodyPublishers.ofString(jsonRequestBody)).build();
         try (HttpClient client = HttpClient.newHttpClient()) {
             final HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -489,6 +500,7 @@ public class TestLabelsQuery {
                 }""";
         final HttpRequest request = HttpRequest.newBuilder(new URI(BASE_URI + "/$/labels/" + DATASET1_NAME))
                 .headers("accept", JSON_HEADER, "Content-Type", JSON_HEADER)
+                .header(LibTestsSCG.tokenHeader(), admin(DATASET1_NAME))
                 .POST(HttpRequest.BodyPublishers.ofString(jsonRequestBody)).build();
         try (HttpClient client = HttpClient.newHttpClient()) {
             final HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -520,6 +532,7 @@ public class TestLabelsQuery {
     private static void callAndAssert(String jsonRequestBody, String expectedJsonResponse, String datasetName) throws Exception {
         final HttpRequest request = HttpRequest.newBuilder(new URI(BASE_URI + "/$/labels/" + datasetName))
                 .headers("accept", JSON_HEADER, "Content-Type", JSON_HEADER)
+                .header(LibTestsSCG.tokenHeader(), admin(datasetName))
                 .POST(HttpRequest.BodyPublishers.ofString(jsonRequestBody)).build();
         try (HttpClient client = HttpClient.newHttpClient()) {
             final HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -534,6 +547,7 @@ public class TestLabelsQuery {
     private static void uploadData(URL dataUrl, String datasetName, String securityLabel) throws Exception {
         final HttpRequest request = HttpRequest.newBuilder(new URI(BASE_URI + "/" + datasetName + "/upload"))
                 .headers(TelicentHeaders.SECURITY_LABEL, securityLabel, "Content-Type", "application/trig")
+                .header(LibTestsSCG.tokenHeader(), admin(datasetName))
                 .POST(HttpRequest.BodyPublishers.ofFile(Paths.get(dataUrl.toURI()))).build();
         try (final HttpClient client = HttpClient.newHttpClient()) {
             final HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -542,8 +556,10 @@ public class TestLabelsQuery {
     }
 
     @AfterAll
-    public static void afterAll() throws IOException {
+    public static void afterAll() throws Exception {
         SERVER.stop();
+        LibTestsSCG.teardownAuthentication();
+        Configurator.reset();
         LibTestsSCG.closeAndClearLabelsStores();
         FileUtils.deleteDirectory(new File("target/labels"));
         FileUtils.deleteDirectory(new File("target/labels1"));
