@@ -91,7 +91,7 @@
     <plugin.shade>3.4.1</plugin.shade>
     <plugin.site>3.9.1</plugin.site>
     <plugin.sonar>5.9.0.7382</plugin.sonar>
-    <plugin.source>3.4.0</plugin.source>
+    <plugin.source>3.5.0</plugin.source>
     <plugin.surefire>3.7.0</plugin.surefire>
     <plugin.versions>2.26.0</plugin.versions>
 
@@ -132,7 +132,7 @@
     <dependency.bouncycastle>1.87</dependency.bouncycastle>
     <dependency.kafka>3.9.2</dependency.kafka>
     <dependency.kotlin>2.5.0</dependency.kotlin>
-    <dependency.lz4>1.16.0</dependency.lz4>
+    <dependency.lz4>1.17.0</dependency.lz4>
     <dependency.otel>1.69.1</dependency.otel>
 
     <!-- Logging dependencies -->
