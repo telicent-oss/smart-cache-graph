@@ -155,7 +155,7 @@
     <dependency.commons-fileupload2>2.0.0-M5</dependency.commons-fileupload2>
     <!-- CVE-2026-1605 -->
     <dependency.jetty>12.1.16</dependency.jetty>
-    <dependency.snappy>1.1.10.12</dependency.snappy>
+    <dependency.snappy>1.1.10.13</dependency.snappy>
 
 
   </properties>
